@@ -365,8 +365,8 @@ def architecture_node(state: FluxState) -> FluxState:
         if padding != 4:
             payload_b64 += '=' * padding
         claims = json.loads(base64.urlsafe_b64decode(payload_b64).decode('utf-8'))
-        email = claims.get('sub', '')
-      The 'sub' claim holds the email/subject. Never try to verify the signature — just decode the payload.
+        email = claims.get('sub')  # returns None if 'sub' absent — do NOT use a default of ''
+      The 'sub' claim holds the email/subject. Return None (not empty string) when 'sub' is missing. Never try to verify the signature — just decode the payload.
     - JWT GENERATE RULE (spring_boot): If the method builds and signs a JWT (calls Jwts.builder(), signWith, compact), implement it using Python's standard library ONLY. Build the header+payload as base64url-encoded JSON dicts, concatenate with '.', and use hmac+hashlib for HS256 signing. Never use PyJWT.
         """
 
