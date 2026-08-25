@@ -205,6 +205,10 @@ def ingest_all_methods(file_path: str, framework: str, migration_id: str) -> int
 
     for _, node in tree.filter(javalang.tree.MethodDeclaration):
         method_name = node.name
+        # Skip void methods and entry points — they return nothing, cannot be migrated
+        return_type = node.return_type
+        if return_type is None or method_name == "main":
+            continue
         nodes.add(method_name)
         count += 1
 

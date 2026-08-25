@@ -454,6 +454,24 @@ async def migrate_stream(request: MigrateRequest):
                 })
                 return
 
+            # ── Guard: void methods and main() have no return value — can't be migrated ──
+            void_pattern = re.search(
+                rf"(?:public|protected|private|static|final|\s)*\bvoid\b(?:\s+static|\s+final)*\s+{re.escape(request.target_method)}\s*\(",
+                full_java_code,
+            )
+            if void_pattern or request.target_method == "main":
+                file_label = os.path.basename(resolved_path) if resolved_path else "file"
+                yield _sse_event("error", {
+                    "migration_id": migration_id,
+                    "error": (
+                        f"'{request.target_method}' returns void — no output to migrate. "
+                        "Choose a method that computes and returns a value. "
+                        "Run `methods` to see all indexed methods."
+                    ),
+                    "timestamp": now,
+                })
+                return
+
             java_code = _extract_java_method(full_java_code, request.target_method)
 
             # ── Auto-detect framework from imports when caller uses default ──
