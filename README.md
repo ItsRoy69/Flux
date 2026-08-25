@@ -225,7 +225,35 @@ python flux-engine/server.py
 cd flux-workspace && npm run dev
 ```
 
-Open `http://localhost:3000`. Use the upload button in the terminal UI to load any `.java` file, then type `migrate <methodName>`.
+Open `http://localhost:3000`. The terminal UI accepts these commands:
+
+```
+# Load any .java or .groovy file (opens your OS file picker)
+upload
+
+# Check what file is loaded
+status
+
+# Run migration on the loaded file
+migrate getGrandTotal
+migrate <methodName>
+
+# Unload the current file
+eject
+
+# Clear the terminal
+clear
+```
+
+**Full workflow:**
+```
+flux in ~/sandbox ❯ upload
+[file picker opens — select ShoppingCart.java]
+[✓] Loaded: ShoppingCart.java (89.3 KB)
+
+flux in ~/sandbox ❯ migrate getGrandTotal
+[pipeline starts streaming...]
+```
 
 Or trigger a migration directly via curl:
 
@@ -435,7 +463,7 @@ python flux-cli/flux.py plan --dir ofbiz-framework --output dashboard/data
 
 To bypass Neo4j and run anyway: pass `"neo4j_bypass": true` in the request body, or `--neo4j-bypass` in the CLI.
 
-**`File not found` error in the UI** — the backend cannot find the Java file on its filesystem. On a deployed server, use the file upload button in the terminal UI instead of typing a file path. The uploaded file is sent as raw content and does not need to exist on the server.
+**`File not found` error in the UI** — the backend cannot find the Java file on its filesystem. On a deployed server, use the `upload` command in the terminal to load a local `.java` file — it is sent as raw content and does not need to exist on the server.
 
 **javalang parse error in logs** — javalang supports Java 8 syntax only. For Java 9+ codebases, use `--call-graph-csv` with a pre-generated OpenRewrite `CallGraph.csv` to bypass the javalang parser.
 
