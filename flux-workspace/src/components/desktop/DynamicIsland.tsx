@@ -256,11 +256,18 @@ function CompletedContent({
           </span>
         )}
       </div>
-      {expanded && (
-        <div className="ml-auto flex items-center gap-1.5 shrink-0 border-l border-[#262626] pl-3">
+      {expanded && migrationId && (
+        <div
+          className="ml-auto flex items-center gap-1.5 shrink-0 border-l border-[#262626] pl-3 cursor-pointer hover:opacity-80 transition-opacity"
+          onClick={(e) => {
+            e.stopPropagation();
+            window.dispatchEvent(new CustomEvent('flux:open-app', { detail: { appId: 'parity' } }));
+          }}
+          title="Open Migration Validator to view and download generated files"
+        >
           <IconGitPullRequest size={14} className="text-white" />
           <span className="text-[10px] text-white font-bold tracking-wide uppercase">
-            Ready for PR
+            View Results
           </span>
         </div>
       )}

@@ -31,6 +31,15 @@ interface PanState {
 function DockContainer() {
   const { windows, actions } = useWindowManager();
 
+  // Auto-open CLI on first load if no windows are open
+  useEffect(() => {
+    if (windows.length === 0) {
+      const cli = getAppById('cli');
+      if (cli) actions.launchApp(appToWindowDef(cli));
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   // Listen for menu-dispatched app-open events
   useEffect(() => {
     const handler = (e: Event) => {

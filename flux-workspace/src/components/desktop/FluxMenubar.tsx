@@ -21,6 +21,8 @@ interface FluxMenubarProps {
 export function FluxMenubar({ onZoomIn, onZoomOut, onZoomReset }: FluxMenubarProps) {
   const [timeStr, setTimeStr] = useState<string>('');
   const [openMenu, setOpenMenu] = useState<string | null>(null);
+  const [apiKeySet, setApiKeySet] = useState(false);
+  const [neo4jStatus, setNeo4jStatus] = useState<'unknown' | 'ok' | 'error'>('unknown');
   const menubarRef = useRef<HTMLDivElement>(null);
   const router = useRouter();
 
@@ -35,6 +37,32 @@ export function FluxMenubar({ onZoomIn, onZoomOut, onZoomReset }: FluxMenubarPro
     updateTime();
     const interval = setInterval(updateTime, 1000);
     return () => clearInterval(interval);
+  }, []);
+
+  // Check API key from localStorage and Neo4j health
+  useEffect(() => {
+    try {
+      const key = localStorage.getItem('flux_groq_api_key') || '';
+      setApiKeySet(key.trim().length > 0);
+    } catch { setApiKeySet(false); }
+
+    const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'https://flux-engine.onrender.com';
+    fetch(`${API_BASE}/health`, { signal: AbortSignal.timeout(5000) })
+      .then(r => r.ok ? r.json() : null)
+      .then(data => setNeo4jStatus(data?.neo4j === 'connected' ? 'ok' : 'error'))
+      .catch(() => setNeo4jStatus('error'));
+  }, []);
+
+  // Re-check API key whenever settings are saved
+  useEffect(() => {
+    const handler = () => {
+      try {
+        const key = localStorage.getItem('flux_groq_api_key') || '';
+        setApiKeySet(key.trim().length > 0);
+      } catch { setApiKeySet(false); }
+    };
+    window.addEventListener('flux:settings-saved', handler);
+    return () => window.removeEventListener('flux:settings-saved', handler);
   }, []);
 
   // Close on outside click
@@ -56,52 +84,30 @@ export function FluxMenubar({ onZoomIn, onZoomOut, onZoomReset }: FluxMenubarPro
 
   const MENUS: Record<string, MenuItem[]> = {
     File: [
-      { label: 'New Terminal', kbd: '⌘T', action: () => launchApp('cli') },
+      { label: 'New Terminal', action: () => launchApp('cli') },
       { label: 'Open AST Viewer', action: () => launchApp('ast') },
-      { label: 'Open Graph', action: () => launchApp('graph') },
+      { label: 'Open Pipeline Graph', action: () => launchApp('graph') },
+      { label: 'Open Parity Harness', action: () => launchApp('parity') },
       { type: 'separator' },
       { label: 'Close All Windows', action: () => window.dispatchEvent(new CustomEvent('flux:close-all')) },
     ],
-    Edit: [
-      { label: 'Undo', kbd: '⌘Z', disabled: true },
-      { label: 'Redo', kbd: '⌘⇧Z', disabled: true },
-      { type: 'separator' },
-      { label: 'Cut', kbd: '⌘X', disabled: true },
-      { label: 'Copy', kbd: '⌘C', disabled: true },
-      { label: 'Paste', kbd: '⌘V', disabled: true },
-    ],
     View: [
-      { label: 'Zoom In', kbd: '⌘+', action: onZoomIn },
-      { label: 'Zoom Out', kbd: '⌘−', action: onZoomOut },
-      { label: 'Reset Zoom', kbd: '⌘0', action: onZoomReset },
+      { label: 'Zoom In', action: onZoomIn },
+      { label: 'Zoom Out', action: onZoomOut },
+      { label: 'Reset Zoom', action: onZoomReset },
       { type: 'separator' },
       { label: 'CLI Terminal', action: () => launchApp('cli') },
-      { label: 'AST Viewer', action: () => launchApp('ast') },
-      { label: 'Pipeline Graph', action: () => launchApp('graph') },
-      { label: 'Parity Harness', action: () => launchApp('parity') },
-    ],
-    Go: [
-      { label: 'Documentation', kbd: '⌘D', action: () => { router.push('/docs'); setOpenMenu(null); } },
-      { label: 'GitHub Repository', action: () => { window.open('https://github.com/ItsRoy69/Flux', '_blank'); setOpenMenu(null); } },
-      { type: 'separator' },
-      { label: 'Back', kbd: '⌘[', action: () => router.back() },
+      { label: 'Code Structure (AST)', action: () => launchApp('ast') },
+      { label: 'Pipeline Visualizer', action: () => launchApp('graph') },
+      { label: 'Migration Validator', action: () => launchApp('parity') },
     ],
     Run: [
-      { label: 'Start Migration', kbd: '⌘R', action: () => launchApp('cli') },
-      { label: 'Parity Tests', action: () => launchApp('parity') },
-      { type: 'separator' },
-      { label: 'Stop Pipeline', disabled: true },
-    ],
-    Terminal: [
-      { label: 'New Terminal', kbd: '⌘T', action: () => launchApp('cli') },
-      { type: 'separator' },
-      { label: 'Clear Terminal', kbd: '⌘K', action: () => window.dispatchEvent(new CustomEvent('flux:clear-terminal')) },
+      { label: 'Open Terminal to Migrate', action: () => launchApp('cli') },
+      { label: 'View Migration Validator', action: () => launchApp('parity') },
     ],
     Help: [
-      { label: 'Flux Documentation', action: () => { router.push('/docs'); setOpenMenu(null); } },
+      { label: 'Documentation', action: () => { router.push('/docs'); setOpenMenu(null); } },
       { label: 'GitHub Repository', action: () => { window.open('https://github.com/ItsRoy69/Flux', '_blank'); setOpenMenu(null); } },
-      { type: 'separator' },
-      { label: 'About Flux', action: () => { window.dispatchEvent(new CustomEvent('flux:about')); setOpenMenu(null); } },
     ],
   };
 
@@ -210,12 +216,32 @@ export function FluxMenubar({ onZoomIn, onZoomOut, onZoomReset }: FluxMenubarPro
         className="pointer-events-auto"
         style={{ background: 'rgba(4,6,18,0.85)', border: '1px solid rgba(0,229,255,0.12)' }}
       >
-        <div className="relative z-30 px-5 py-1.5 flex items-center space-x-4">
-          <div className="flex items-center gap-2" title="CLI Connected">
-            <div className="w-1.5 h-1.5 rounded-full" style={{ background: '#00E676', boxShadow: '0 0 6px rgba(0,230,118,0.8)' }} />
-            <span className="font-medium text-[11px] text-white">CLI Ready</span>
+        <div className="relative z-30 px-4 py-1.5 flex items-center gap-3">
+          {/* Neo4j status */}
+          <div className="flex items-center gap-1.5" title={neo4jStatus === 'ok' ? 'Neo4j connected' : neo4jStatus === 'error' ? 'Neo4j unreachable' : 'Checking Neo4j…'}>
+            <div className="w-1.5 h-1.5 rounded-full" style={{
+              background: neo4jStatus === 'ok' ? '#00E676' : neo4jStatus === 'error' ? '#f85149' : '#888',
+              boxShadow: neo4jStatus === 'ok' ? '0 0 6px rgba(0,230,118,0.8)' : undefined,
+            }} />
+            <span className="font-medium text-[10px]" style={{ color: neo4jStatus === 'ok' ? '#00E676' : neo4jStatus === 'error' ? '#f85149' : '#888' }}>
+              Neo4j
+            </span>
           </div>
-          <div className="text-[12px] font-medium text-white tracking-tight border-l border-white/10 pl-4">
+          {/* API key status */}
+          <div
+            className="flex items-center gap-1.5 cursor-pointer"
+            title={apiKeySet ? 'Groq API key set' : 'No API key — type settings to add one'}
+            onClick={() => window.dispatchEvent(new CustomEvent('flux:open-settings'))}
+          >
+            <div className="w-1.5 h-1.5 rounded-full" style={{
+              background: apiKeySet ? '#00E676' : '#f0c060',
+              boxShadow: apiKeySet ? '0 0 6px rgba(0,230,118,0.8)' : '0 0 6px rgba(240,192,96,0.6)',
+            }} />
+            <span className="font-medium text-[10px]" style={{ color: apiKeySet ? '#00E676' : '#f0c060' }}>
+              {apiKeySet ? 'API Key' : 'No Key'}
+            </span>
+          </div>
+          <div className="text-[11px] font-medium text-white tracking-tight border-l border-white/10 pl-3">
             {timeStr || '...'}
           </div>
         </div>

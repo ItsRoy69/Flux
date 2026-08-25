@@ -52,7 +52,7 @@ export const appRegistry: FluxApp[] = [
   },
   {
     id: "ast",
-    title: "AST Explorer",
+    title: "Code Structure",
     icon: (
       <IconBraces className="h-full w-full text-zinc-300 hover:text-white transition-colors" />
     ),
@@ -74,7 +74,7 @@ export const appRegistry: FluxApp[] = [
   },
   {
     id: "parity",
-    title: "Parity Harness",
+    title: "Migration Validator",
     icon: (
       <IconScaleOutline className="h-full w-full text-zinc-300 hover:text-white transition-colors" />
     ),

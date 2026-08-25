@@ -234,6 +234,7 @@ export function CliApp() {
       else localStorage.removeItem("flux_llm_model");
       localStorage.setItem("flux_target_lang", llmTargetLang);
     } catch {}
+    window.dispatchEvent(new CustomEvent('flux:settings-saved'));
     setSettingsOpen(false);
     setHistory((h) => [
       ...h,
@@ -277,6 +278,13 @@ export function CliApp() {
   useEffect(() => {
     const apiBase = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:8000";
     fetch(`${apiBase}/api/health`).catch(() => {});
+  }, []);
+
+  // Allow menubar "No Key" indicator to open settings
+  useEffect(() => {
+    const handler = () => setSettingsOpen(true);
+    window.addEventListener('flux:open-settings', handler);
+    return () => window.removeEventListener('flux:open-settings', handler);
   }, []);
 
   useEffect(() => {
@@ -1088,16 +1096,36 @@ export function CliApp() {
             })}
           </div>
           <div className="mt-3 leading-relaxed" style={{ color: C.dim }}>
-            AI-powered Java → Python migration engine.{" "}
-            <span style={{ color: C.cyan }} className="font-semibold">help</span> — show commands.
+            AI-powered Java migration engine.{" "}
+            Generates <span style={{ color: C.cyan }}>Python</span>{" "}·{" "}
+            <span style={{ color: C.cyan }}>TypeScript</span>{" "}·{" "}
+            <span style={{ color: C.cyan }}>Go</span> microservices.
           </div>
-          <div className="mt-1 text-[11px]" style={{ color: C.dim }}>
-            Quick start:{" "}
-            <span style={{ color: C.cyan }}>ingest</span>
-            <span style={{ color: "#555" }}> → pick directory → </span>
-            <span style={{ color: C.cyan }}>migrate &lt;methodName&gt;</span>
-            <span style={{ color: "#555" }}> or </span>
-            <span style={{ color: C.cyan }}>migrate all</span>
+          <div className="mt-2 text-[11px] flex flex-col gap-1" style={{ color: C.dim }}>
+            <div>
+              <span style={{ color: C.yellow ?? "#f0c060" }}>Step 0 (first time):</span>{" "}
+              <span style={{ color: C.cyan }}>settings</span>
+              <span style={{ color: "#555" }}> — set your Groq API key</span>
+            </div>
+            <div>
+              <span style={{ color: C.dim }}>Step 1:</span>{" "}
+              <span style={{ color: C.cyan }}>ingest</span>
+              <span style={{ color: "#555" }}> → pick your Java project directory</span>
+            </div>
+            <div>
+              <span style={{ color: C.dim }}>Step 2:</span>{" "}
+              <span style={{ color: C.cyan }}>methods</span>
+              <span style={{ color: "#555" }}> → list migratable methods</span>
+            </div>
+            <div>
+              <span style={{ color: C.dim }}>Step 3:</span>{" "}
+              <span style={{ color: C.cyan }}>migrate &lt;methodName&gt;</span>
+              <span style={{ color: "#555" }}> or </span>
+              <span style={{ color: C.cyan }}>migrate all</span>
+            </div>
+            <div className="mt-1" style={{ color: "#444" }}>
+              ↑↓ history · <span style={{ color: C.cyan }}>help</span> for all commands
+            </div>
           </div>
         </div>
 
