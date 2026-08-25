@@ -6,7 +6,7 @@ from neo4j import GraphDatabase
 import core.batch
 
 uri = os.getenv("NEO4J_URI", "bolt://localhost:7687")
-user = os.getenv("NEO4J_USER", "neo4j")
+user = os.getenv("NEO4J_USERNAME", "neo4j")
 password = os.getenv("NEO4J_PASSWORD", "")
 
 driver = GraphDatabase.driver(uri, auth=(user, password))

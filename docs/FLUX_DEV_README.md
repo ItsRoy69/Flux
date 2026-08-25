@@ -273,7 +273,7 @@ Neo4j is **not required**. Two bypass modes:
 GROQ_API_KEY=your_key          # required
 CEREBRAS_API_KEY=your_key      # optional — enables Cerebras fallback LLM
 NEO4J_URI=bolt://localhost:7687 # optional (default)
-NEO4J_USER=neo4j               # optional (default)
+NEO4J_USERNAME=neo4j               # optional (default)
 NEO4J_PASSWORD=                # optional — empty string if Neo4j has no auth
 ALLOWED_ORIGINS=http://localhost:3000  # optional
 NEXT_PUBLIC_API_BASE=http://localhost:8000  # optional (frontend)

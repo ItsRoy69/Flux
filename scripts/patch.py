@@ -20,7 +20,7 @@ def batch(args):
     
     _banner()
     uri      = os.getenv("NEO4J_URI",      "bolt://localhost:7687")
-    user     = os.getenv("NEO4J_USER",     "neo4j")
+    user     = os.getenv("NEO4J_USERNAME",     "neo4j")
     password = os.getenv("NEO4J_PASSWORD", "flux_hackathon2026")
 
     _print("[bold cyan][*] Connecting to Neo4j to retrieve batch migration order...[/bold cyan]")

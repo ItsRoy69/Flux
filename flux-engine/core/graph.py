@@ -37,7 +37,7 @@ def neo4j_health_check_node(state: FluxState) -> FluxState:
         return {"neo4j_status": "bypassed"}
 
     uri      = os.getenv("NEO4J_URI",      "bolt://localhost:7687")
-    user     = os.getenv("NEO4J_USER",     "neo4j")
+    user     = os.getenv("NEO4J_USERNAME",     "neo4j")
     password = os.environ.get("NEO4J_PASSWORD", "")
 
     try:

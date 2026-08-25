@@ -72,7 +72,7 @@ def process_java_file_to_neo4j(file_path, framework, target_method, migration_id
 
     # 2. Connect to Neo4j
     uri = os.getenv("NEO4J_URI", "bolt://localhost:7687")
-    user = os.getenv("NEO4J_USER", "neo4j")
+    user = os.getenv("NEO4J_USERNAME", "neo4j")
     password = os.environ.get("NEO4J_PASSWORD", "")
     
     ingester = GraphIngester(uri, user, password)
@@ -178,7 +178,7 @@ def ingest_and_get_context(migration_id: str, file_path: str, target_method: str
     
     # 2. Query Neo4j to build the context dictionary
     uri = os.getenv("NEO4J_URI", "bolt://localhost:7687")
-    user = os.getenv("NEO4J_USER", "neo4j")
+    user = os.getenv("NEO4J_USERNAME", "neo4j")
     password = os.environ.get("NEO4J_PASSWORD", "")
 
     nodes = []
@@ -253,4 +253,4 @@ if __name__ == "__main__":
         except Exception as e:
             print(f"[-] Integration test failed: {e}")
     else:
-        print(f"[-] Dummy file not found at {file_path}")
+        print(f"[-] Dummy file not found at {file_path}")

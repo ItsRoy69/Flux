@@ -91,7 +91,7 @@ See `.env.example` for the full template.
 |----------|----------|-------------|
 | `GROQ_API_KEY` | **yes** | Groq API key for LLM calls |
 | `NEO4J_URI` | no | Neo4j URI (default: `bolt://localhost:7687`) |
-| `NEO4J_USER` | no | Neo4j username (default: `neo4j`) |
+| `NEO4J_USERNAME` | no | Neo4j username (default: `neo4j`) |
 | `NEO4J_PASSWORD` | no | Neo4j password — required only if Neo4j is running |
 | `ALLOWED_ORIGINS` | no | Comma-separated CORS origins (default: `http://localhost:3000`) |
 | `NEXT_PUBLIC_API_BASE` | no | Backend URL for the frontend (default: `http://localhost:8000`) |

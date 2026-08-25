@@ -66,7 +66,7 @@ def get_neo4j_context(migration_id: str, target_method_fqn: str) -> dict:
     Queries Neo4j to retrieve the subgraph for a given target method FQN.
     """
     uri = os.getenv("NEO4J_URI", "bolt://localhost:7687")
-    user = os.getenv("NEO4J_USER", "neo4j")
+    user = os.getenv("NEO4J_USERNAME", "neo4j")
     password = os.getenv("NEO4J_PASSWORD", "flux_hackathon2026")
     
     nodes = []
@@ -131,7 +131,7 @@ if __name__ == "__main__":
     print(f"[*] Ingesting into Neo4j with migration_id '{test_migration_id}'...")
     
     uri = os.getenv("NEO4J_URI", "bolt://localhost:7687")
-    user = os.getenv("NEO4J_USER", "neo4j")
+    user = os.getenv("NEO4J_USERNAME", "neo4j")
     password = os.getenv("NEO4J_PASSWORD", "flux_hackathon2026")
     
     ingester = CSVGraphIngester(uri, user, password)
