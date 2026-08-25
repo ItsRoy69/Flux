@@ -346,6 +346,7 @@ def architecture_node(state: FluxState) -> FluxState:
     #   - is_percent=True adjustment calculation
     #   - ship_group_seq_id exclusion rule
     # ------------------------------------------------------------------
+    all_fixtures = []
     golden_contract_section = ""
     try:
         import json as _json
@@ -405,6 +406,23 @@ def architecture_node(state: FluxState) -> FluxState:
         print(f"[!] GoldenFileProvider IO error: {e}")
     except Exception as e:
         print(f"[!] GoldenFileProvider unexpected error: {e}")
+
+    # Build a formula_ir contract section when no golden fixtures exist.
+    # Forces the LLM to use exact key names from formula_terms in its return dict.
+    formula_ir_contract_section = ""
+    formula_ir = state.get("formula_ir")
+    if formula_ir and formula_ir.get("formula_terms") and not all_fixtures:
+        required_keys = [t["name"] for t in formula_ir["formula_terms"] if t.get("required", True)]
+        if required_keys:
+            keys_list = "\n    ".join(f'- "{k}"' for k in required_keys)
+            formula_ir_contract_section = f"""
+    FORMULA IR CONTRACT (NON-NEGOTIABLE): The returned dict MUST include EXACTLY these
+    snake_case keys — derived from the formula_terms in the business logic JSON.
+    Use these EXACT names — do NOT use aliases, abbreviations, or different names:
+    {keys_list}
+    Example: if the list says "jwt_token", your return dict MUST have key "jwt_token",
+    NOT "token", NOT "access_token", NOT "jwtToken". No exceptions.
+    """
 
     source_framework = state.get("source_framework", "ofbiz")
     target_lang = state.get("target_lang", "python")
@@ -486,6 +504,7 @@ def architecture_node(state: FluxState) -> FluxState:
     - TDD DEBUGGING RULE: If you are retrying because a previous attempt failed validation, look extremely closely at the `validation_feedback`. The feedback will now include the exact `Input Payload` that caused the failure, the legacy `Expected Trace` (intermediate math steps), and the specific `Differences`. Use this concrete data to trace your code's execution, identify exactly why your logic calculated the wrong value for that payload, and fix the bug in your next version.
     {{framework_specific_rules}}
     {{golden_contract_section}}
+    {{formula_ir_contract_section}}
     """
         lang_output = "Output ONLY valid Python code wrapped in a ```python``` block. Do not include markdown explanations."
 
@@ -523,6 +542,7 @@ def architecture_node(state: FluxState) -> FluxState:
     if target_lang == "python":
         invoke_vars["golden_contract_section"] = golden_contract_section
         invoke_vars["framework_specific_rules"] = framework_specific_rules
+        invoke_vars["formula_ir_contract_section"] = formula_ir_contract_section
 
     _api_key = state.get("groq_api_key")
     _provider = state.get("llm_provider")
