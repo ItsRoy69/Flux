@@ -54,11 +54,30 @@ cd flux-workspace && npm run dev
 Trigger a migration via the frontend or directly:
 
 ```bash
+# Basic — javalang AST parser
 curl -N -X POST http://localhost:8000/api/migrate/stream \
   -H "Content-Type: application/json" \
   -d '{
     "file_path": "ofbiz-framework/applications/order/src/main/java/org/apache/ofbiz/order/shoppingcart/ShoppingCart.java",
     "target_method": "getGrandTotal"
+  }'
+
+# Skip Neo4j (code-only mode, no graph context)
+curl -N -X POST http://localhost:8000/api/migrate/stream \
+  -H "Content-Type: application/json" \
+  -d '{
+    "file_path": "...",
+    "target_method": "getGrandTotal",
+    "neo4j_bypass": true
+  }'
+
+# OpenRewrite fast-path (high-accuracy AST from pre-generated CSV)
+curl -N -X POST http://localhost:8000/api/migrate/stream \
+  -H "Content-Type: application/json" \
+  -d '{
+    "file_path": "...",
+    "target_method": "getGrandTotal",
+    "call_graph_csv_path": "/path/to/CallGraph.csv"
   }'
 ```
 
@@ -84,17 +103,18 @@ See `.env.example` for the full template.
 ```
 POST /api/migrate/stream
   │
-  ├─ AST Ingestion       parse Java → Neo4j call graph
+  ├─ Neo4j Health Gate   connected → graph path | bypassed → code-only path
+  ├─ AST Ingestion       Java → Neo4j call graph (or OpenRewrite CSV fast-path)
   ├─ Discovery Agent     LLM → logic_json, formula_ir, test cases
-  ├─ Architecture Agent  LLM → Python implementation
-  ├─ Validator T1        schema probe (type check)
-  ├─ Validator T3        golden fixtures (7 baselines)
-  ├─ Shadow Validation   cross-check LLM test cases
+  ├─ Architecture Agent  LLM → Python implementation (retries up to 3×)
+  ├─ Validator T1        schema probe — all required fields present?
+  ├─ Validator T3        golden fixtures (committed baseline JSONs)
+  ├─ Shadow Validation   cross-check against Discovery test cases
   │
-  └─ SSE Stream → frontend 3D graph
+  └─ Wrapper             generated function → FastAPI router
 ```
 
-Events emitted: `migration_started`, `node_update`, `migration_completed`, `migration_failed`, `stream_end`. Heartbeat comment sent every 30s.
+SSE events: `migration_started`, `node`, `migration_completed`, `migration_failed`, `stream_end`. Heartbeat comment every 30s.
 
 ---
 
@@ -145,15 +165,59 @@ Flux/
 
 **Frontend can't reach backend** — set `NEXT_PUBLIC_API_BASE` in `flux-workspace/.env.local`.
 
-**Neo4j errors in logs** — Neo4j is optional. Leave `NEO4J_PASSWORD` empty to skip graph persistence.
+**Neo4j errors in logs** — Neo4j is optional. Pass `"neo4j_bypass": true` in the POST body or `--neo4j-bypass` in the CLI to run without it.
 
-**T3 always fails** — expected for percentage-adjustment fixtures. Open prompt-engineering issue, not a setup problem.
+**javalang parse error in logs** — javalang supports Java 8 syntax only. For Java 9+ codebases, use `--call-graph-csv` with a pre-generated OpenRewrite `CallGraph.csv` to bypass the javalang parser.
 
-**SSE hangs with no events** — check the server terminal for a Python traceback. Server sends heartbeats every 30s; silence beyond that indicates an internal crash.
+**SSE hangs with no events** — check server terminal for a Python traceback. Server sends heartbeats every 30s; silence beyond that means an internal crash.
+
+**Groq model discovery slow on startup** — LLM init is lazy; the HTTP call fires on the first actual migration, not at server start. Cold start on first migration is normal (~1–2s extra).
+
+---
+
+## CLI
+
+```bash
+# Migrate a single method
+python flux-cli/flux.py migrate \
+  --file path/to/File.java \
+  --target methodName \
+  --source-framework ofbiz \
+  --baseline-mode golden_file
+
+# Skip Neo4j (code-only, no graph context)
+python flux-cli/flux.py migrate ... --neo4j-bypass
+
+# OpenRewrite fast-path (pre-generated call graph CSV)
+python flux-cli/flux.py migrate ... --call-graph-csv /path/to/CallGraph.csv
+
+# Run golden-file equivalence test suite
+python flux-cli/flux.py test --filter golden
+
+# Map monolith bounded contexts → roadmap graph JSON
+python flux-cli/flux.py plan --dir ofbiz-framework --output dashboard/data
+```
 
 ---
 
 ## API
 
-`POST /api/migrate/stream` — trigger migration pipeline (SSE response)  
-`GET /health` — liveness probe, returns `{"status": "ok"}`
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| `POST` | `/api/migrate/stream` | Run migration pipeline (SSE stream) |
+| `GET`  | `/api/health` | Liveness probe |
+| `GET`  | `/api/migrate/{id}/files` | List generated files for a completed migration |
+| `GET`  | `/api/migrate/{id}/code/function` | Download generated pure function `.py` |
+| `GET`  | `/api/migrate/{id}/code/service` | Download generated FastAPI service `.py` |
+
+**POST `/api/migrate/stream` body:**
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `file_path` | string | required | Java source path (basename resolved automatically) |
+| `target_method` | string | required | Method name to migrate |
+| `source_lang` | string | `"java"` | Parser plugin (`java`, `groovy`) |
+| `source_framework` | string | `"ofbiz"` | Framework rules (`ofbiz`, `swing_java`, `spring_boot`) |
+| `neo4j_bypass` | bool | `false` | Skip Neo4j health gate; run code-only mode |
+| `call_graph_csv_path` | string | `null` | Path to OpenRewrite `CallGraph.csv` for high-accuracy AST |
+| `baseline_mode` | string | `"provisional"` | Validation oracle (`provisional`, `golden_file`, `approved`) |
