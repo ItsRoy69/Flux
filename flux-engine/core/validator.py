@@ -93,12 +93,6 @@ def validator_node(state: FluxState) -> FluxState:
     # Load pure function candidate
     # ------------------------------------------------------------------
     try:
-        # Auto-patch known LLM syntax bug before first compile attempt
-        if re.search(r'\bsum\((?!\()(?!\[)[^)\n]*\bfor\s+\w', source) or re.search(
-            r'\bfor\s+\w+\s+in\b.*\n\s*,', source
-        ):
-            source = _fix_generator_syntax(source)
-
         namespace = {}
         try:
             exec(compile(source, "<candidate>", "exec"), namespace)
@@ -235,6 +229,7 @@ def validator_node(state: FluxState) -> FluxState:
                         "validation_passed": False,
                         "validation_feedback": t1_result.feedback,
                         "parity_report": parity.as_dict(),
+                        "validation_results": [],
                     }
             except Exception as exc:
                 tb = traceback.format_exc()

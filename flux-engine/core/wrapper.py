@@ -9,10 +9,12 @@ using a fixed template — completely eliminating LLM variability from the API s
 from core.state import FluxState
 from plugins.target.fastapi_generator import FastAPIGenerator
 from plugins.target.express_generator import ExpressGenerator
+from plugins.target.go_generator import GoGenerator
 
 SUPPORTED_TARGET_FRAMEWORKS = {
     "fastapi": FastAPIGenerator,
-    "express": ExpressGenerator
+    "express": ExpressGenerator,
+    "go":      GoGenerator,
 }
 
 def wrapper_node(state: FluxState) -> FluxState:

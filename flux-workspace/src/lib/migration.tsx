@@ -146,6 +146,8 @@ export function MigrationProvider({ children }: { children: React.ReactNode }) {
 
   const startMigration = useCallback(
     (filePath: string, targetMethod: string, options?: MigrationOptions) => {
+      abortControllerRef.current?.abort();
+      abortControllerRef.current = null;
       eventCounter.current = 0;
       setState({
         ...INITIAL_STATE,
@@ -218,7 +220,7 @@ export function MigrationProvider({ children }: { children: React.ReactNode }) {
                 if (line.startsWith("event: ")) {
                   eventType = line.slice(7).trim();
                 } else if (line.startsWith("data: ")) {
-                  dataStr = line.slice(6);
+                  dataStr += (dataStr ? "\n" : "") + line.slice(6);
                 }
               }
 

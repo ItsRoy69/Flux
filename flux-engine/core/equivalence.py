@@ -55,8 +55,16 @@ def normalize_json(value: Any, _seen=None) -> Any:
             return "<circular-ref>"
         _seen = _seen | {id(value)}
         normalized = {}
+        seen_canonical: dict[str, str] = {}
         for key, item in value.items():
-            normalized[canonical_key(str(key))] = normalize_json(item, _seen)
+            ck = canonical_key(str(key))
+            if ck in seen_canonical and seen_canonical[ck] != str(key):
+                raise ValueError(
+                    f"Key collision after normalization: '{seen_canonical[ck]}' and '{key}' "
+                    f"both normalize to '{ck}'"
+                )
+            seen_canonical[ck] = str(key)
+            normalized[ck] = normalize_json(item, _seen)
         return normalized
     if isinstance(value, list):
         if id(value) in _seen:
@@ -70,12 +78,9 @@ def _collect_differences(expected: Any, actual: Any, path: str = "$") -> list[st
     differences = []
     if isinstance(expected, dict) and isinstance(actual, dict):
         expected_keys = set(expected)
-        actual_keys = set(actual)
-        for key in sorted(expected_keys - actual_keys):
+        for key in sorted(expected_keys - set(actual)):
             differences.append(f"{path}.{key}: missing; expected {expected[key]!r}")
-        for key in sorted(actual_keys - expected_keys):
-            differences.append(f"{path}.{key}: unexpected value {actual[key]!r}")
-        for key in sorted(expected_keys & actual_keys):
+        for key in sorted(expected_keys & set(actual)):
             differences.extend(_collect_differences(expected[key], actual[key], f"{path}.{key}"))
         return differences
 

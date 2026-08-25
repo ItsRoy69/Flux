@@ -1,8 +1,12 @@
 "use client";
 
-import React, { useState, useCallback } from "react";
+import React, { useState, useCallback, useEffect } from "react";
 import { useMigration } from "@/lib/migration";
 import type { ParityTier, GraphEdge, GraphNode } from "@/lib/migration";
+
+const API_BASE = typeof window !== "undefined"
+  ? (process.env.NEXT_PUBLIC_API_BASE || "http://localhost:8000")
+  : "http://localhost:8000";
 
 const T = {
   bg:      "#0d1117",
@@ -159,11 +163,29 @@ function CopyButton({ text }: { text: string }) {
 export function ParityHarness() {
   const { state } = useMigration();
   const [tab, setTab] = useState<"tiers" | "code" | "diff">("tiers");
+  const [fullFunctionSource, setFullFunctionSource] = useState<string | null>(null);
+  const [fullServiceSource, setFullServiceSource] = useState<string | null>(null);
 
   const arch = state.architectureData as Record<string, unknown> | null;
   const candidateSource: string =
-    (arch?.pure_function_source ?? arch?.candidate_source ?? arch?.generated_python ?? "") as string;
-  const wrappedSource: string = state.wrappedServiceSource ?? "";
+    (fullFunctionSource ?? arch?.pure_function_source ?? arch?.candidate_source ?? arch?.generated_python ?? "") as string;
+  const wrappedSource: string = fullServiceSource ?? state.wrappedServiceSource ?? "";
+  const targetLang: string = (arch?.target_lang as string) ?? "python";
+  const langLabel = targetLang.toUpperCase();
+
+  // Fetch full (non-truncated) source from API when migration completes
+  useEffect(() => {
+    if (state.status !== "completed" || !state.migrationId) return;
+    const mid = state.migrationId;
+    fetch(`${API_BASE}/api/migrate/${mid}/code/function`)
+      .then(r => r.ok ? r.text() : null)
+      .then(text => { if (text) setFullFunctionSource(text); })
+      .catch(() => {});
+    fetch(`${API_BASE}/api/migrate/${mid}/code/service`)
+      .then(r => r.ok ? r.text() : null)
+      .then(text => { if (text) setFullServiceSource(text); })
+      .catch(() => {});
+  }, [state.status, state.migrationId]);
 
   const [codeView, setCodeView] = useState<"function" | "service">("function");
 
@@ -307,7 +329,7 @@ export function ParityHarness() {
             {/* Generated Python panel */}
             <div className="flex-1 flex flex-col">
               <div className="px-3 py-2 flex items-center gap-2 shrink-0" style={{ borderBottom: `1px solid ${T.border}`, background: T.surface }}>
-                <span className="text-[10px] font-medium" style={{ color: T.dim }}>GENERATED PYTHON</span>
+                <span className="text-[10px] font-medium" style={{ color: T.dim }}>GENERATED {langLabel}</span>
                 {wrappedSource && (
                   <div className="flex gap-1 ml-2">
                     <button
@@ -342,7 +364,7 @@ export function ParityHarness() {
                   </pre>
                 ) : (
                   <div className="flex items-center justify-center h-full text-[11px]" style={{ color: T.muted }}>
-                    Generated Python will appear after migration.
+                    Generated output will appear after migration.
                   </div>
                 )}
               </div>

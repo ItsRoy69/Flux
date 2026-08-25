@@ -1,6 +1,20 @@
 ﻿"use client";
 
-import React, { useRef, useMemo, useState, useCallback, useEffect } from 'react';
+import React, { useRef, useMemo, useState, useCallback, useEffect, Component, ReactNode } from 'react';
+
+class DockErrorBoundary extends Component<{ children: ReactNode }, { errored: boolean }> {
+  constructor(props: { children: ReactNode }) {
+    super(props);
+    this.state = { errored: false };
+  }
+  static getDerivedStateFromError() {
+    return { errored: true };
+  }
+  render() {
+    if (this.state.errored) return null;
+    return this.props.children;
+  }
+}
 import { FluxMenubar } from './FluxMenubar';
 import { WindowManager, useWindowManager } from './WindowManager';
 import { FloatingDock } from '@/components/ui/floating-dock';
@@ -42,9 +56,9 @@ function DockContainer() {
   const dockItems = useMemo(() => {
     const activeAppIds = ['cli', 'ast', 'graph', 'parity'];
 
-    return activeAppIds.map(appId => {
+    return activeAppIds.flatMap(appId => {
       const app = getAppById(appId);
-      if (!app) throw new Error(`App ${appId} not found in registry`);
+      if (!app) return [];
 
       const state = getWindowState(windows, appId);
       const isFocused = (state === 'normal' || state === 'maximized') &&
@@ -58,7 +72,7 @@ function DockContainer() {
         ? { background: '#00E5FF', boxShadow: '0 0 6px rgba(0,229,255,0.9)' }
         : { background: '#4a90a4' };
 
-      return {
+      return [{
         title: app.title,
         href: "#",
         onClick: (e: React.MouseEvent) => {
@@ -73,7 +87,7 @@ function DockContainer() {
             )}
           </div>
         ),
-      };
+      }];
     });
   }, [windows, actions, maxZIndex]);
 
@@ -194,7 +208,9 @@ export function FluxDesktop() {
 
       {/* Infinite canvas — all windows live inside this translate/scale layer */}
       <WindowManager desktopRef={desktopRef} canvasOffset={pan} zoom={zoom}>
-        <DockContainer />
+        <DockErrorBoundary>
+          <DockContainer />
+        </DockErrorBoundary>
       </WindowManager>
 
       {/* Grid dots — electric cyan tint */}

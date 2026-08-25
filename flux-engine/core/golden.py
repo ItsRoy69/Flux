@@ -122,7 +122,7 @@ class GoldenFileProvider:
         try:
             raw = json.loads(manifest_path.read_text(encoding="utf-8-sig"))
         except json.JSONDecodeError as exc:
-            raise GoldenFileNotFoundError(
+            raise ValueError(
                 f"Malformed manifest JSON at {manifest_path}: {exc}"
             ) from exc
         return GoldenManifest(

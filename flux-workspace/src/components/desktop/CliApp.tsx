@@ -73,7 +73,7 @@ function formatEvent(evt: MigrationEvent): { color: string; title: string; lines
       title: "ARCHITECTURE_SYNTHESIS",
       lines: [
         `Attempt: ${s.retry_count ?? "?"}`,
-        `Output:  Synthesized ${(s.generated_python ?? "").length} bytes of Python`,
+        `Output:  Synthesized ${(s.pure_function_source ?? s.generated_python ?? "").length} bytes of ${String(s.target_lang ?? "output").toUpperCase()}`,
       ],
     };
   }
@@ -125,10 +125,10 @@ function formatEvent(evt: MigrationEvent): { color: string; title: string; lines
 const GROQ_MODELS = [
   "llama-3.3-70b-versatile",
   "llama-3.1-70b-versatile",
+  "meta-llama/llama-4-maverick-17b-128e-instruct",
+  "llama3-70b-8192",
+  "mixtral-8x7b-32768",
   "llama-3.1-8b-instant",
-  "openai/gpt-oss-120b",
-  "qwen/qwen3.6-27b",
-  "groq/compound",
 ];
 
 interface MigrationRecord {
@@ -404,7 +404,7 @@ export function CliApp() {
       e.preventDefault();
       const cmd = input.trim();
       if (!cmd) {
-        setHistory((h) => [...h, <div key={h.length} className="flex mt-1"><Prompt /></div>]);
+        setHistory((h) => [...h, <div key={`empty-${Date.now()}`} className="flex mt-1"><Prompt /></div>]);
         return;
       }
       setInput("");
@@ -597,7 +597,7 @@ export function CliApp() {
         if (migrationLog.length === 0) {
           responseNode = (
             <div key="hist-empty" className="py-1 pl-2" style={{ color: C.dim }}>
-              No migrations yet this session.
+              No migration history found. Run <span style={{ color: C.cyan }}>migrate &lt;method&gt;</span> to start.
             </div>
           );
         } else {
@@ -700,9 +700,14 @@ export function CliApp() {
                 </div>
               ]);
             })
-            .catch((e: Error) => setHistory((h) => [...h,
-              <div key="batch-err" style={{ color: C.red }}>Batch failed: {e?.message}</div>
-            ]));
+            .catch((e: Error) => {
+              batchTotalRef.current = 0;
+              batchDoneRef.current  = 0;
+              setBatchQueue([]);
+              setHistory((h) => [...h,
+                <div key="batch-err" style={{ color: C.red }}>Batch failed: {e?.message}</div>
+              ]);
+            });
           return;
         }
 

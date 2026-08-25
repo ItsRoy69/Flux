@@ -10,7 +10,7 @@ class FluxState(TypedDict):
     java_code: str
     source_lang: str
     source_framework: NotRequired[str]    # e.g. "ofbiz", "swing_java" — selects rules/*.json
-    target_framework: str
+    target_framework: NotRequired[str]
     neo4j_context: NotRequired[Dict[str, Any]]
     graph_context: NotRequired[str]
     neo4j_status: NotRequired[str]         # "connected" | "unreachable" | "bypassed" — set by health gate

@@ -132,6 +132,13 @@ def route_after_health_check(state: FluxState) -> str:
     return "ast_context_node"
 
 
+def route_after_ast_context(state: FluxState) -> str:
+    """Short-circuit when ast_context_node sets validation_passed=False."""
+    if state.get("validation_passed") is False:
+        return END
+    return "discovery_agent"
+
+
 def route_validation(state: FluxState) -> str:
     if state.get("validation_passed", False):
         return "wrapper"
@@ -169,8 +176,15 @@ workflow.add_conditional_edges(
     }
 )
 
-# Rest of the pipeline is unchanged
-workflow.add_edge("ast_context_node",  "discovery_agent")
+# ast_context_node short-circuits on validation_passed=False
+workflow.add_conditional_edges(
+    "ast_context_node",
+    route_after_ast_context,
+    {
+        END:               END,
+        "discovery_agent": "discovery_agent",
+    }
+)
 workflow.add_edge("discovery_agent",   "architecture_agent")
 workflow.add_edge("architecture_agent","validator")
 

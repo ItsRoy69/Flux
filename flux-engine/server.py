@@ -29,17 +29,45 @@ if engine_path not in sys.path:
 from dotenv import load_dotenv
 load_dotenv(os.path.join(os.path.dirname(__file__), '..', '.env'))
 
-_REQUIRED_ENV_VARS = ["GROQ_API_KEY"]
-_missing_vars = [v for v in _REQUIRED_ENV_VARS if not os.environ.get(v)]
+_missing_vars = [v for v in ["GROQ_API_KEY"] if not os.environ.get(v)]
 if _missing_vars:
-    print(f"ERROR: Missing required environment variables: {', '.join(_missing_vars)}", file=sys.stderr)
-    sys.exit(1)
+    print(
+        f"WARNING: Missing environment variables: {', '.join(_missing_vars)}. "
+        "Requests without a user-supplied groq_api_key will fail.",
+        file=sys.stderr,
+    )
 
 from core.graph import flux_pipeline
+
+_executor = ThreadPoolExecutor(max_workers=4)
 
 # ── In-memory file registry (migration_id → {function: path, service: path}) ──
 _generated_files: dict[str, dict[str, str]] = {}
 _generated_dir = os.path.join(os.path.dirname(__file__), "generated")
+
+
+def _rebuild_generated_files_index() -> None:
+    """Rebuild the in-memory file registry by scanning the generated/ directory on startup."""
+    if not os.path.exists(_generated_dir):
+        return
+    _fn_suffixes = ("_function.py", "_function.go", "_function.ts")
+    _svc_suffixes = ("_service.py", "_service.go", "_service.ts")
+    try:
+        for entry in os.scandir(_generated_dir):
+            if not entry.is_dir() or not entry.name.startswith("mig-"):
+                continue
+            files: dict[str, str] = {}
+            for f in os.scandir(entry.path):
+                if any(f.name.endswith(s) for s in _fn_suffixes):
+                    files["function"] = f.path
+                elif any(f.name.endswith(s) for s in _svc_suffixes):
+                    files["service"] = f.path
+            if files:
+                _generated_files[entry.name] = files
+    except OSError:
+        pass
+
+_rebuild_generated_files_index()
 
 
 def _save_generated_files(migration_id: str, state_update: dict, target_method: str, target_lang: str = "python") -> None:
@@ -131,6 +159,7 @@ def _extract_java_method(java_code: str, method_name: str) -> str:
     brace_count = 0
     end_idx = -1
     in_string = False
+    in_char = False
     in_line_comment = False
     in_block_comment = False
     i = brace_start
@@ -142,21 +171,28 @@ def _extract_java_method(java_code: str, method_name: str) -> str:
         elif in_block_comment:
             if ch == "*" and i + 1 < len(java_code) and java_code[i + 1] == "/":
                 in_block_comment = False
-                i += 1  # skip the closing "/"
+                i += 1
         elif in_string:
             if ch == "\\":
                 i += 1  # skip escaped char
             elif ch == '"':
                 in_string = False
+        elif in_char:
+            if ch == "\\":
+                i += 1  # skip escaped char (e.g. '\{')
+            elif ch == "'":
+                in_char = False
         else:
             if ch == "/" and i + 1 < len(java_code):
                 if java_code[i + 1] == "/":
                     in_line_comment = True
                 elif java_code[i + 1] == "*":
                     in_block_comment = True
-                    i += 1  # skip the opening "*"
+                    i += 1
             elif ch == '"':
                 in_string = True
+            elif ch == "'":
+                in_char = True
             elif ch == "{":
                 brace_count += 1
             elif ch == "}":
@@ -171,39 +207,68 @@ def _extract_java_method(java_code: str, method_name: str) -> str:
     return java_code
 
 
+_SAFE_EXTENSIONS = {".java", ".groovy", ".kt"}
+_SAFE_SOURCE_SUBDIRS = ("ofbiz-framework", "src", "generated", "tests", "examples", "samples", "demo")
+
 def _resolve_file_path(file_path: str) -> str:
-    """Resolve file_path that may be a bare filename or relative path.
+    """Resolve file_path to an absolute path within the safe source tree.
 
-    Search order:
-      1. As-is (absolute or already-correct relative path)
-      2. Relative to repo root (parent of flux-engine/)
-      3. Recursive search under repo root for a matching basename
+    Only resolves files with safe extensions (.java, .groovy, .kt).
+    Never walks outside designated source directories — prevents path-traversal
+    attacks where a crafted basename could match .env or server.py.
     """
-    if os.path.exists(file_path):
-        return file_path
-
-    repo_root = os.path.dirname(engine_path)
-    candidate = os.path.join(repo_root, file_path)
-    if os.path.exists(candidate):
-        return candidate
+    repo_root = os.path.realpath(os.path.dirname(engine_path))
 
     basename = os.path.basename(file_path)
-    _skip = {'.git', 'node_modules', '__pycache__', 'target', 'build', '.venv', 'venv'}
-    for root, dirs, files in os.walk(repo_root):
-        dirs[:] = [d for d in dirs if d not in _skip and not d.startswith('.')]
-        if basename in files:
-            return os.path.join(root, basename)
+    # Reject anything that's not a source file
+    if not any(basename.endswith(ext) for ext in _SAFE_EXTENSIONS):
+        return file_path  # will fail with "File not found"
+
+    # 1. As-is (already absolute or correct relative path)
+    if os.path.exists(file_path):
+        real = os.path.realpath(file_path)
+        if real.startswith(repo_root + os.sep) or real.startswith(
+            os.path.realpath(_generated_dir) + os.sep
+        ):
+            return real
+
+    # 2. Relative to repo root
+    candidate = os.path.join(repo_root, file_path)
+    if os.path.exists(candidate):
+        return os.path.realpath(candidate)
+
+    # 3. Recursive search — only within allowlisted subdirectories
+    _skip = {'node_modules', '__pycache__', 'target', 'build', '.venv', 'venv', '.git'}
+    safe_roots = [
+        os.path.join(repo_root, sub)
+        for sub in _SAFE_SOURCE_SUBDIRS
+    ]
+    safe_roots.append(os.path.realpath(_generated_dir))
+    for search_root in safe_roots:
+        if not os.path.isdir(search_root):
+            continue
+        for root, dirs, files in os.walk(search_root):
+            dirs[:] = [d for d in dirs if d not in _skip and not d.startswith('.')]
+            if basename in files:
+                return os.path.join(root, basename)
 
     return file_path  # unchanged — will fail with "File not found" below
 
 
+_CODE_KEYS = {"pure_function_source", "candidate_source", "generated_python", "wrapped_service_source"}
+
 def _safe_state_snapshot(state_update: dict) -> dict:
     """Create a JSON-serializable snapshot of the state update.
-    Truncates very large string fields to keep SSE payloads manageable."""
+    Truncates very large string fields to keep SSE payloads manageable.
+    Code output fields get a larger limit so the UI can display them without a round-trip."""
     safe = {}
     for key, value in state_update.items():
-        if isinstance(value, str) and len(value) > 5000:
-            safe[key] = value[:5000] + "[TRUNCATED at 5000 chars]"
+        if isinstance(value, str):
+            limit = 51200 if key in _CODE_KEYS else 5000
+            if len(value) > limit:
+                safe[key] = value[:limit] + f"[TRUNCATED at {limit} chars]"
+            else:
+                safe[key] = value
         elif isinstance(value, dict):
             safe[key] = value
         elif isinstance(value, list):
@@ -281,7 +346,6 @@ async def ingest_directory(request: IngestDirectoryRequest):
     graph_id = request.graph_id or f"graph-{uuid.uuid4().hex[:8]}"
 
     loop = asyncio.get_running_loop()
-    _executor = ThreadPoolExecutor(max_workers=1)
 
     def _ingest_all():
         import javalang as _jl
@@ -376,6 +440,16 @@ async def migrate_stream(request: MigrateRequest):
         temp_file_path: str | None = None
 
         try:
+            # ── Validate user-supplied API key format ──
+            if request.groq_api_key:
+                if not re.match(r'^gsk_[A-Za-z0-9]{20,}$', request.groq_api_key):
+                    yield _sse_event("error", {
+                        "migration_id": migration_id,
+                        "error": "Invalid Groq API key format. Keys must start with 'gsk_'.",
+                        "timestamp": now,
+                    })
+                    return
+
             # ── Resolve file: uploaded content → graph lookup → file_path ──
             if request.file_content:
                 ext = ".groovy" if (request.source_lang or "java").lower() == "groovy" else ".java"
@@ -445,7 +519,7 @@ async def migrate_stream(request: MigrateRequest):
 
             # ── Guard: void methods and main() have no return value — can't be migrated ──
             void_pattern = re.search(
-                rf"(?:public|protected|private|static|final|\s)*\bvoid\b(?:\s+static|\s+final)*\s+{re.escape(request.target_method)}\s*\(",
+                rf"(?:(?:public|protected|private|static|final|synchronized|native|abstract|strictfp)\s+)*\bvoid\b\s+{re.escape(request.target_method)}\s*\(",
                 full_java_code,
             )
             if void_pattern or request.target_method == "main":
@@ -475,6 +549,8 @@ async def migrate_stream(request: MigrateRequest):
                 baseline_mode = "golden_file"
 
             # ── Build the initial state (same shape as CLI) ──
+            _tl = request.target_lang or "python"
+            _target_framework = "express" if _tl == "typescript" else "go" if _tl == "go" else "fastapi"
             initial_state = {
                 "migration_id": migration_id,
                 "file_path": resolved_path,
@@ -482,6 +558,7 @@ async def migrate_stream(request: MigrateRequest):
                 "java_code": java_code,
                 "source_lang": request.source_lang,
                 "source_framework": source_framework,
+                "target_framework": _target_framework,
                 "neo4j_bypass": request.neo4j_bypass,
                 "call_graph_csv_path": request.call_graph_csv_path,
                 "groq_api_key": request.groq_api_key or None,
@@ -512,9 +589,12 @@ async def migrate_stream(request: MigrateRequest):
             })
 
             # ── Echo source so frontend can show diff view ──
+            _SOURCE_ECHO_LIMIT = 50_000
             yield _sse_event("source_echo", {
                 "migration_id": migration_id,
-                "java_source": full_java_code,
+                "java_source": full_java_code[:_SOURCE_ECHO_LIMIT] + (
+                    "\n[TRUNCATED — source exceeds 50KB]" if len(full_java_code) > _SOURCE_ECHO_LIMIT else ""
+                ),
                 "timestamp": now,
             })
 
@@ -531,13 +611,13 @@ async def migrate_stream(request: MigrateRequest):
                 finally:
                     loop.call_soon_threadsafe(queue.put_nowait, ("done", None))
 
-            _executor = ThreadPoolExecutor(max_workers=1)
             loop.run_in_executor(_executor, _run_pipeline)
 
             last_heartbeat = time.monotonic()
             _validation_passed: bool | None = None
             _last_parity_report = None
             _wrapper_done = False
+            _arch_retry_count = 0  # tracks retry_count from architecture_agent node
             try:
                 while True:
                     kind, item = await queue.get()
@@ -571,20 +651,30 @@ async def migrate_stream(request: MigrateRequest):
                             yield ": heartbeat\n\n"
                             last_heartbeat = now_mono
 
-                        # Track validation result — emit terminal events only after wrapper runs
+                        # Track retry count so we can suppress intermediate failures
+                        if node_name == "architecture_agent":
+                            _arch_retry_count = state_update.get("retry_count", _arch_retry_count)
+
+                        # Track validation result
                         if state_update.get("validation_passed") is True:
                             _validation_passed = True
                             _last_parity_report = state_update.get("parity_report")
                         elif state_update.get("validation_passed") is False:
                             _validation_passed = False
-                            ts2 = datetime.now(timezone.utc).isoformat()
-                            yield _sse_event("migration_failed", {
-                                "migration_id": migration_id,
-                                "timestamp": ts2,
-                                "validation_passed": False,
-                                "error": state_update.get("validation_feedback") or "Validation failed",
-                                "parity_report": state_update.get("parity_report"),
-                            })
+                            # Suppress intermediate failure events during the retry loop.
+                            # Only emit migration_failed for terminal failures:
+                            #   - non-validator nodes (neo4j_health_check, ast_context_node)
+                            #   - validator at max retries (retry_count >= 3)
+                            _is_terminal = node_name != "validator" or _arch_retry_count >= 3
+                            if _is_terminal:
+                                ts2 = datetime.now(timezone.utc).isoformat()
+                                yield _sse_event("migration_failed", {
+                                    "migration_id": migration_id,
+                                    "timestamp": ts2,
+                                    "validation_passed": False,
+                                    "error": state_update.get("validation_feedback") or "Validation failed",
+                                    "parity_report": state_update.get("parity_report"),
+                                })
 
                         if node_name == "wrapper":
                             _wrapper_done = True

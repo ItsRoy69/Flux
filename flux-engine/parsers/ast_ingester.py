@@ -2,6 +2,7 @@ import os
 import re
 import json
 import logging
+import threading
 import javalang
 from neo4j import GraphDatabase
 from dotenv import load_dotenv
@@ -9,13 +10,29 @@ from dotenv import load_dotenv
 # Ensure we load the root .env file so Neo4j and API keys don't throw validation errors
 load_dotenv(os.path.join(os.path.dirname(__file__), '..', '..', '.env'))
 
+# Module-level driver singleton — shared across all ingestion calls in this process
+_driver = None
+_driver_lock = threading.Lock()
+
+
+def _get_driver():
+    global _driver
+    if _driver is None:
+        with _driver_lock:
+            if _driver is None:
+                uri = os.getenv("NEO4J_URI", "bolt://localhost:7687")
+                user = os.getenv("NEO4J_USERNAME", "neo4j")
+                password = os.environ.get("NEO4J_PASSWORD", "")
+                _driver = GraphDatabase.driver(uri, auth=(user, password))
+    return _driver
+
 
 class GraphIngester:
-    def __init__(self, uri, user, password):
-        self.driver = GraphDatabase.driver(uri, auth=(user, password))
+    def __init__(self, uri=None, user=None, password=None):
+        self.driver = _get_driver()
 
     def close(self):
-        self.driver.close()
+        pass  # driver is a module-level singleton; don't close it here
 
     def create_interaction(self, service_name, table_name, action, migration_id):
         """Creates a standardized Neo4j relationship: (Service)-[:INTERACTS_WITH]->(DatabaseTable)"""
@@ -77,25 +94,26 @@ def process_java_file_to_neo4j(file_path, framework, target_method, migration_id
         logging.warning(f"[!] Parsed tree is None for file {file_path}, skipping.")
         return
 
-    uri = os.getenv("NEO4J_URI", "bolt://localhost:7687")
-    user = os.getenv("NEO4J_USERNAME", "neo4j")
-    password = os.environ.get("NEO4J_PASSWORD", "")
-    
-    ingester = GraphIngester(uri, user, password)
-    
+    ingester = GraphIngester()
+
     print(f"[*] Hunting for target method: {target_method}")
-    
+
+    # Collect qualifiers referenced inside the target method body — used to scope @Autowired edges
+    method_body_qualifiers: set[str] = set()
+
     for path, node in tree.filter(javalang.tree.MethodDeclaration):
         if node.name == target_method:
             print(f"[+] Found method: {target_method}. Analyzing dependencies...")
             ingester.ensure_method_node(target_method, migration_id)
 
             for _, invoc in node.filter(javalang.tree.MethodInvocation):
-                
+                if invoc.qualifier:
+                    method_body_qualifiers.add(invoc.qualifier)
+
                 # Check for local method calls
                 if not invoc.qualifier or invoc.qualifier == "this":
                     called_method = invoc.member
-                    
+
                     # Exclude common JDK/library method names (e.g., BigDecimal methods)
                     excluded_methods = {"add", "subtract", "multiply", "divide", "compareTo", "equals", "toString", "hashCode"}
                     if called_method not in excluded_methods:
@@ -138,7 +156,7 @@ def process_java_file_to_neo4j(file_path, framework, target_method, migration_id
                             ref = f"{qualifier}.{invoc.member}"
                             print(f"    -> [MAPPED READ] Repository call (inferred @{ann_value}): {ref}")
                             ingester.create_interaction(target_method, ref, "READ", migration_id)
-                
+
                 # Check against dynamic WRITE patterns from our JSON
                 for pattern in rules.get("database", {}).get("write_patterns", []):
                     if pattern["type"] == "method_call":
@@ -151,7 +169,8 @@ def process_java_file_to_neo4j(file_path, framework, target_method, migration_id
                                     print(f"    -> [MAPPED WRITE] Table: {table_name}")
                                     ingester.create_interaction(target_method, table_name, "WRITE", migration_id)
 
-    # Detect @Autowired / @Inject service dependencies at class level
+    # Detect @Autowired / @Inject service dependencies at class level.
+    # Only add an edge when the field name appears in the target method's invocation qualifiers.
     for _, class_decl in tree.filter(javalang.tree.ClassDeclaration):
         for field in (class_decl.fields or []):
             field_ann_names = [a.name for a in (field.annotations or [])]
@@ -161,10 +180,9 @@ def process_java_file_to_neo4j(file_path, framework, target_method, migration_id
                     if ann_name and ann_name in field_ann_names:
                         for declarator in (field.declarators or []):
                             dep_name = declarator.name
-                            print(f"    -> [MAPPED SERVICE] @{ann_name} dependency: {dep_name}")
-                            ingester.create_method_call(target_method, dep_name, migration_id)
-
-    ingester.close()
+                            if dep_name in method_body_qualifiers:
+                                print(f"    -> [MAPPED SERVICE] @{ann_name} dependency: {dep_name}")
+                                ingester.create_method_call(target_method, dep_name, migration_id)
 
 
 def ingest_all_methods(file_path: str, framework: str, migration_id: str) -> int:
@@ -226,10 +244,7 @@ def ingest_all_methods(file_path: str, framework: str, migration_id: str) -> int
         return 0
 
     # One driver, one session, one transaction — all writes batched
-    uri      = os.getenv("NEO4J_URI",      "bolt://localhost:7687")
-    user     = os.getenv("NEO4J_USERNAME", "neo4j")
-    password = os.environ.get("NEO4J_PASSWORD", "")
-    ingester = GraphIngester(uri, user, password)
+    ingester = GraphIngester()
     try:
         with ingester.driver.session() as session:
             def _batch(tx):
@@ -272,16 +287,11 @@ def ingest_and_get_context(migration_id: str, file_path: str, target_method: str
     process_java_file_to_neo4j(file_path, framework, target_method, migration_id)
     
     # 2. Query Neo4j to build the context dictionary
-    uri = os.getenv("NEO4J_URI", "bolt://localhost:7687")
-    user = os.getenv("NEO4J_USERNAME", "neo4j")
-    password = os.environ.get("NEO4J_PASSWORD", "")
-
     nodes = []
     edges = []
 
-    driver = GraphDatabase.driver(uri, auth=(user, password))
-    try:
-        with driver.session() as session:
+    driver = _get_driver()
+    with driver.session() as session:
             # OPTIONAL MATCH so the source node is returned even when it has no edges
             query = """
             MATCH (s:Service {name: $method_name, migration_id: $migration_id})
@@ -316,8 +326,6 @@ def ingest_and_get_context(migration_id: str, file_path: str, target_method: str
                         "label": rel,
                         "action": action
                     })
-    finally:
-        driver.close()
     print("[+] AST parsing and Neo4j graph injection complete.")
     
     return {

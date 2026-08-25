@@ -172,6 +172,9 @@ export function AstApp() {
 
   const disc = discoveryData as Record<string, unknown> | null;
   const formulaIr = disc?.formula_ir as Record<string, unknown> | null ?? null;
+  const targetLang = (disc?.target_lang as string) ?? "python";
+  const fileExt = targetLang === "go" ? ".go" : targetLang === "typescript" ? ".ts" : ".py";
+  const serviceLabel = targetLang === "go" ? "Go http.Handler" : targetLang === "typescript" ? "Express service" : "FastAPI service";
 
   const filename = filePath
     ? (filePath.replace(/\\/g, "/").split("/").pop() ?? filePath)
@@ -357,7 +360,7 @@ export function AstApp() {
                 className="text-[11px] px-2.5 py-1 rounded transition-colors hover:opacity-80"
                 style={{ background: T.hi1 + "20", color: T.hi1, border: `1px solid ${T.hi1}40` }}
               >
-                function.py
+                {`function${fileExt}`}
               </a>
               <a
                 href={`${API_BASE}/api/migrate/${migrationId}/code/service`}
@@ -365,7 +368,7 @@ export function AstApp() {
                 className="text-[11px] px-2.5 py-1 rounded transition-colors hover:opacity-80"
                 style={{ background: T.hi2 + "20", color: T.hi2, border: `1px solid ${T.hi2}40` }}
               >
-                service.py
+                {`service${fileExt}`}
               </a>
             </div>
           )}
@@ -386,7 +389,7 @@ export function AstApp() {
             {/* Python output */}
             <div className="flex-1 flex flex-col min-w-0">
               <div className="px-4 py-2 text-[10px] font-bold tracking-widest shrink-0" style={{ color: T.dim, borderBottom: `1px solid ${T.border}`, background: T.surface }}>
-                OUTPUT — Python (FastAPI service)
+                OUTPUT — {targetLang.toUpperCase()} ({serviceLabel})
               </div>
               <pre
                 className="flex-1 overflow-auto p-4 text-[12px] leading-relaxed font-mono"

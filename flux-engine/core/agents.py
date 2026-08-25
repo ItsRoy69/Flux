@@ -15,11 +15,6 @@ from langchain_openai import ChatOpenAI
 def _pick_groq_model() -> str:
     """Return the best available Groq model for this API key."""
     _preferred = [
-        "openai/gpt-oss-120b",          # best for code/reasoning
-        "openai/gpt-oss-20b",           # smaller, same family
-        "qwen/qwen3.6-27b",             # strong alternative
-        "groq/compound",                 # groq native
-        "groq/compound-mini",
         "llama-3.3-70b-versatile",
         "llama-3.1-70b-versatile",
         "meta-llama/llama-4-maverick-17b-128e-instruct",
@@ -52,14 +47,15 @@ def _pick_groq_model() -> str:
 # Lazy singleton — defers HTTP model-discovery call until first migration invocation
 _llm_instance = None
 _llm_lock = threading.Lock()
+_discovered_model: str | None = None  # cached result of _pick_groq_model()
 
 def _get_llm():
-    global _llm_instance
+    global _llm_instance, _discovered_model
     if _llm_instance is None:
         with _llm_lock:
             if _llm_instance is None:
-                model = _pick_groq_model()
-                primary = ChatGroq(model=model, temperature=0.1)
+                _discovered_model = _pick_groq_model()
+                primary = ChatGroq(model=_discovered_model, temperature=0.1)
                 if os.getenv("CEREBRAS_API_KEY"):
                     fallback = ChatOpenAI(
                         model="llama3.1-70b",
@@ -75,26 +71,26 @@ def _get_llm():
 # Public alias — callers that do `from core.agents import get_llm` get the lazy singleton
 get_llm = _get_llm
 
-_DEFAULT_MODEL = "llama-3.3-70b-versatile"
-
 def _make_llm(api_key: str | None = None, model: str | None = None):
     """Return per-request LLM when caller supplies an API key, else the server singleton."""
     if api_key:
-        return ChatGroq(model=model or _DEFAULT_MODEL, temperature=0.1, api_key=api_key)
+        # Use discovered model as default so user-key requests match server quality
+        default_model = _discovered_model or "llama-3.3-70b-versatile"
+        return ChatGroq(model=model or default_model, temperature=0.1, api_key=api_key)
     return _get_llm()
 
 
 # ==========================================
 # HELPER: MARKDOWN EXTRACTOR
 # ==========================================
-def extract_code_block(text, language: str) -> str:
-    """Extracts code from markdown blocks and safely handles LangChain lists."""
+def extract_code_block(text, language: str) -> str | None:
+    """Extracts code from markdown blocks. Returns None when no fence found."""
     if isinstance(text, list):
         text = "".join([str(block.get("text", block)) if isinstance(block, dict) else str(block) for block in text])
-        
+
     pattern = rf"```{language}\s*\n?(.*?)```"
     match = re.search(pattern, text, re.DOTALL)
-    return match.group(1).strip() if match else text.strip()
+    return match.group(1).strip() if match else None
 
 # ==========================================
 # 1. DISCOVERY AGENT (The Cleansing Chamber)
@@ -211,7 +207,10 @@ def discovery_node(state: FluxState) -> FluxState:
                 if attempt == max_retries - 1:
                     raise
                 continue
-            parsed_json = json.loads(extract_code_block(response.content, "json"))
+            raw_block = extract_code_block(response.content, "json")
+            if raw_block is None:
+                raise json.JSONDecodeError("No ```json``` fence found in LLM response", response.content, 0)
+            parsed_json = json.loads(raw_block)
             break
         except json.JSONDecodeError as e:
             raw = response.content if response is not None else "<no response>"
@@ -470,7 +469,7 @@ def architecture_node(state: FluxState) -> FluxState:
         }
 
     code_lang = target_lang if target_lang in ("go", "typescript") else "python"
-    pure_function_source = extract_code_block(response.content, code_lang)
+    pure_function_source = extract_code_block(response.content, code_lang) or response.content.strip()
 
     print(f"[+] Architecture Complete. {target_lang} function generated.")
     return {

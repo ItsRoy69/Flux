@@ -261,21 +261,16 @@ export function GraphApp() {
         d3AlphaDecay={0.025}
         d3VelocityDecay={0.3}
         warmupTicks={80}
-        cooldownTicks={0}
+        cooldownTicks={200}
       />
 
       {/* HUD top-left */}
-      <div className="absolute top-0 left-0 right-0 p-3 flex justify-between pointer-events-none">
-        <div>
-          <div className="text-[11px] font-semibold font-mono" style={{ color: P.labelText }}>
-            Knowledge Graph
-          </div>
-          <div className="text-[10px] font-mono mt-0.5" style={{ color: P.dim }}>
-            {graphData.nodes.length} nodes · {graphData.links.length} edges
-          </div>
+      <div className="absolute top-0 left-0 p-3 pointer-events-none">
+        <div className="text-[11px] font-semibold font-mono" style={{ color: P.labelText }}>
+          Knowledge Graph
         </div>
-        <div className="text-[9px] font-mono text-right" style={{ color: P.dim }}>
-          left drag: rotate · scroll: zoom · right drag: pan
+        <div className="text-[10px] font-mono mt-0.5" style={{ color: P.dim }}>
+          {graphData.nodes.length} nodes · {graphData.links.length} edges
         </div>
       </div>
 
