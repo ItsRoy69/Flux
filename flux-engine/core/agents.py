@@ -380,8 +380,9 @@ def architecture_node(state: FluxState) -> FluxState:
     - Use only the Go standard library (no external packages).
     - Use proper Go error handling — return `nil, fmt.Errorf(...)` on failure.
     - DYNAMIC COMPUTATION RULE: Iterate over list fields in the input map; never hardcode zero.
-    - RESPONSE CONTRACT RULE: Return all output fields using snake_case string keys. Preserve every component even when zero.
+    - RESPONSE CONTRACT RULE: Return all output fields using snake_case string keys. Preserve every component even when zero. If a required field like `id` cannot be derived from input, generate it with `fmt.Sprintf("%v", uuid.New())` or a hash.
     - PRIMITIVE WRAPPING RULE (CRITICAL): If the original Java method returns a primitive or String, wrap the single value in the returned map using key "result". Never return a bare value.
+    - SCOPE RULE (CRITICAL): The JSON schema shown is context for you to read — it is NOT a Go variable. NEVER write `logicJson` as a variable name in your function. Read all inputs from the `request` map only.
     - TDD DEBUGGING RULE: If retrying after validation failure, carefully read the feedback and fix the logic.
     """
         lang_output = "Output ONLY valid Go code wrapped in a ```go``` block. Do not include markdown explanations."
@@ -393,8 +394,9 @@ def architecture_node(state: FluxState) -> FluxState:
     - Use only the TypeScript/Node.js standard library (no external packages like lodash or axios).
     - Use proper TypeScript types. Do NOT write async functions.
     - DYNAMIC COMPUTATION RULE: Iterate over array fields in the input; never hardcode zero.
-    - RESPONSE CONTRACT RULE: Return all output fields using snake_case string keys. Preserve every component even when zero.
+    - RESPONSE CONTRACT RULE: Return all output fields using snake_case string keys. Preserve every component even when zero. If a required field like `id` or `token` cannot be derived from input, generate it: use `crypto.randomUUID()` for IDs.
     - PRIMITIVE WRAPPING RULE (CRITICAL): If the original Java method returns a primitive or String, wrap the single value in the returned object using key "result". Never return a bare string, number, or boolean.
+    - SCOPE RULE (CRITICAL): The JSON schema shown is context for you to read — it is NOT a JavaScript variable. NEVER write `logic_json` as a variable name in your function. Read all inputs from the `request` parameter only.
     - TDD DEBUGGING RULE: If retrying after validation failure, carefully read the feedback and fix the logic.
     """
         lang_output = "Output ONLY valid TypeScript code wrapped in a ```typescript``` block. Do not include markdown explanations."
@@ -412,8 +414,9 @@ def architecture_node(state: FluxState) -> FluxState:
       CORRECT (list comp):  `sum([x for x in items], Decimal('0'))`
       The square brackets are mandatory when a start value is provided.
     - FORMULA COMPLETENESS RULE: If the business logic contains a formula or multiple output components, use every required component in the final calculation. Do not return one component as the grand total.
-    - RESPONSE CONTRACT RULE: Return all output fields described by the business logic, using stable snake_case names. Preserve every component even when its value is zero.
+    - RESPONSE CONTRACT RULE: Return ALL output fields described by the business logic schema, using stable snake_case names. Preserve every component even when its value is zero. If a required field like `id` or `token` cannot be derived from the input, generate it deterministically: use `import uuid; str(uuid.uuid4())` for ID fields, or a hash of the inputs for reproducibility.
     - PRIMITIVE WRAPPING RULE (CRITICAL): If the original Java method returns a primitive or String (e.g. String, int, boolean, double), your Python function MUST still return a dict. The required dict key name IS the left-hand variable name in the IR Formula (e.g. if the IR says `character = ...`, return `dict(character=value)`). NEVER return a bare string, int, or bool. If the IR has no formula, use the field name from the output schema; as last resort use key "result".
+    - SCOPE RULE (CRITICAL): The JSON schema shown below is context for YOU to read — it is NOT a Python variable. NEVER write `logic_json` as a variable name in your function body. The only parameter your function receives is `request` (a dict). Read all input values from `request.get(...)`.
     - TDD DEBUGGING RULE: If you are retrying because a previous attempt failed validation, look extremely closely at the `validation_feedback`. The feedback will now include the exact `Input Payload` that caused the failure, the legacy `Expected Trace` (intermediate math steps), and the specific `Differences`. Use this concrete data to trace your code's execution, identify exactly why your logic calculated the wrong value for that payload, and fix the bug in your next version.
     {{framework_specific_rules}}
     {{golden_contract_section}}
