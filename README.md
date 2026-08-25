@@ -244,7 +244,8 @@ Open `http://localhost:3000`. The terminal UI accepts these commands:
 
 | Command | Description |
 |---------|-------------|
-| `migrate <method>` | Migrate a method from the loaded file |
+| `migrate <method>` | Migrate a method — resolves source from active graph or loaded file |
+| `migrate all` | Batch-migrate every method in the active graph sequentially |
 | `migrate <method> --csv <path>` | Use an OpenRewrite `CallGraph.csv` for high-accuracy AST |
 | `migrate <filepath> <method>` | Migrate by server-side path (local dev only) |
 
@@ -259,37 +260,45 @@ Open `http://localhost:3000`. The terminal UI accepts these commands:
 **Recommended workflow:**
 
 ```
-# 1. Index the whole codebase (builds Neo4j graph for rich context)
+# 1. Index the whole codebase (builds Neo4j graph + stores source files)
 flux in ~/sandbox ❯ ingest
 [directory picker — select your src/ folder]
 Indexing 47 files into Neo4j graph...
-[✓] Graph built: 44 files, 312 methods indexed
+[✓] Graph built: 44 files, 27 unique methods indexed
     graph_id: graph-a1b2c3d4
 
 # 2. Browse what got indexed
 flux in ~/sandbox ❯ methods
-312 methods indexed in graph-a1b2c3d4:
+27 methods indexed in graph-a1b2c3d4:
 · authenticate  · checkBalance  · deposit  · login  · withdraw ...
+→ run migrate <methodName> directly — no upload needed
 
-# 3. Migrate directly — no upload needed when graph is active
-#    Server looks up which file contains `authenticate` from graph index
+# 3a. Migrate a single method (server resolves source file automatically)
 flux in ~/sandbox ❯ migrate authenticate
+[framework auto-detected: swing_java]
 [pipeline streams: NEO4J_HEALTH → AST_DISCOVERY → LOGIC_EXTRACTION → ...]
 SHADOW_VALIDATOR: PASS 2/2 tiers
+→ AST Explorer: click Diff tab to compare Java ↔ Python, download files
 
-# 4. View Java ↔ Python side-by-side in AST Explorer → Diff tab
+# 3b. Or batch-migrate every method in one command
+flux in ~/sandbox ❯ migrate all
+Batch started: 27 methods. Results appear in history as each completes.
+[1/27] ✓ authenticate → starting checkBalance…
+[2/27] ✓ checkBalance → starting deposit…
+...
+
+# 4. Review results
+flux in ~/sandbox ❯ history
+✓ authenticate   Login.java   14:23:01
+✓ checkBalance   Account.java 14:23:45
+✗ withdraw       Withdraw.java 14:24:12  ← check parity tiers in AST Explorer
 
 # 5. Optional: use your own Groq API key + model
 flux in ~/sandbox ❯ settings
 [modal opens — paste key, pick model]
-
-# 6. Next method — eject and reload a different file
-flux in ~/sandbox ❯ eject
-flux in ~/sandbox ❯ upload
-flux in ~/sandbox ❯ migrate processRefund
 ```
 
-**Note:** When a graph is active (`ingest` was run), `migrate <method>` works without uploading a file — the server resolves the source from its stored index. If the method isn't in the graph, the pipeline returns a clear error instead of hallucinating.
+**Note:** Framework is auto-detected from Java imports (`ofbiz`, `spring_boot`, `swing_java`). When a graph is active, `migrate <method>` works without uploading a file — the server resolves the source from its stored index. If the method isn't in the graph, the pipeline returns a clear error instead of hallucinating.
 
 Or trigger a migration directly via curl:
 

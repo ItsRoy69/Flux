@@ -146,57 +146,74 @@ export function CliApp() {
   const [history, setHistory] = useState<React.ReactNode[]>([]);
 
   const [batchQueue, setBatchQueue] = useState<string[]>([]);
-  const [batchTotal, setBatchTotal] = useState(0);
-
-  // Advance batch queue when a migration finishes
-  const prevStatusRef2 = React.useRef(state.status);
-  useEffect(() => {
-    const prev = prevStatusRef2.current;
-    prevStatusRef2.current = state.status;
-    if ((state.status === "completed" || state.status === "failed") && prev === "running") {
-      setBatchQueue((q) => {
-        if (!q.length) return q;
-        const [next, ...rest] = q;
-        const activeKey = llmKey.trim() || undefined;
-        const activeModel = llmModel.trim() || undefined;
-        startMigration("", next, {
-          ...(activeKey ? { groqApiKey: activeKey } : {}),
-          ...(activeModel ? { llmModel: activeModel } : {}),
-          ...(ingestedGraph ? { graphId: ingestedGraph.graphId } : {}),
-        });
-        return rest;
-      });
-    }
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [state.status]);
-
   const [migrationLog, setMigrationLog] = useState<MigrationRecord[]>(() => {
     try {
       return JSON.parse(localStorage.getItem("flux_migration_history") || "[]");
     } catch { return []; }
   });
 
-  // Persist completed/failed migrations to localStorage
+  // Refs so status effect always reads latest values without stale closures
+  const llmKeyRef    = React.useRef(llmKey);
+  const llmModelRef  = React.useRef(llmModel);
+  const graphRef     = React.useRef(ingestedGraph);
+  const batchTotalRef = React.useRef(0);
+  const batchDoneRef  = React.useRef(0);
+  llmKeyRef.current   = llmKey;
+  llmModelRef.current = llmModel;
+  graphRef.current    = ingestedGraph;
+
+  // Combined effect: save history + advance batch queue on each migration finish
   const prevStatusRef = React.useRef(state.status);
   useEffect(() => {
     const prev = prevStatusRef.current;
     prevStatusRef.current = state.status;
     if ((state.status === "completed" || state.status === "failed") && prev === "running") {
-      if (!state.migrationId || !state.targetMethod) return;
-      const rec: MigrationRecord = {
-        id: state.migrationId,
-        method: state.targetMethod,
-        file: state.filePath ? state.filePath.split(/[\\/]/).pop()! : "graph",
-        timestamp: new Date().toISOString(),
-        status: state.status,
-      };
-      setMigrationLog((prev) => {
-        const next = [rec, ...prev].slice(0, 50);
-        try { localStorage.setItem("flux_migration_history", JSON.stringify(next)); } catch {}
-        return next;
+      // Save to migration log
+      if (state.migrationId && state.targetMethod) {
+        const rec: MigrationRecord = {
+          id: state.migrationId,
+          method: state.targetMethod,
+          file: state.filePath ? state.filePath.split(/[\\/]/).pop()! : "graph",
+          timestamp: new Date().toISOString(),
+          status: state.status,
+        };
+        setMigrationLog((prev) => {
+          const next = [rec, ...prev].slice(0, 50);
+          try { localStorage.setItem("flux_migration_history", JSON.stringify(next)); } catch {}
+          return next;
+        });
+      }
+
+      // Advance batch queue
+      setBatchQueue((q) => {
+        if (!q.length) return q;
+        const [next, ...rest] = q;
+        batchDoneRef.current += 1;
+        const done  = batchDoneRef.current;
+        const total = batchTotalRef.current;
+        const prevMethod = state.targetMethod ?? "?";
+        const icon = state.status === "completed" ? "✓" : "✗";
+        setHistory((h) => [
+          ...h,
+          <div key={`bp-${done}`} className="pl-2 text-[12px] font-mono" style={{ color: C.dim }}>
+            [{done}/{total}]{" "}
+            <span style={{ color: state.status === "completed" ? C.green : C.red }}>{icon}</span>{" "}
+            {prevMethod} → starting <span style={{ color: C.cyan }}>{next}</span>…
+          </div>,
+        ]);
+        const key   = llmKeyRef.current.trim() || undefined;
+        const model = llmModelRef.current.trim() || undefined;
+        const graph = graphRef.current;
+        startMigration("", next, {
+          ...(key   ? { groqApiKey: key }   : {}),
+          ...(model ? { llmModel: model }   : {}),
+          ...(graph ? { graphId: graph.graphId } : {}),
+        });
+        return rest;
       });
     }
-  }, [state.status, state.migrationId, state.targetMethod, state.filePath]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state.status]);
 
   // ── LLM settings (persisted in localStorage) ──
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -450,8 +467,9 @@ export function CliApp() {
               className="mt-4 pt-3 text-[11px] leading-relaxed"
               style={{ color: C.dim, borderTop: `1px solid rgba(255,255,255,0.08)` }}
             >
-              Quick start: <span style={{ color: C.cyan }}>upload</span> → select your .java file →{" "}
-              <span style={{ color: C.cyan }}>migrate getGrandTotal</span>
+              Quick start: <span style={{ color: C.cyan }}>ingest</span> → pick directory →{" "}
+              <span style={{ color: C.cyan }}>migrate &lt;methodName&gt;</span>{" "}
+              or <span style={{ color: C.cyan }}>migrate all</span>
             </div>
           </div>
         );
@@ -645,10 +663,11 @@ export function CliApp() {
                 return;
               }
               const [first, ...rest] = data.methods;
-              setBatchTotal(data.count);
+              batchTotalRef.current = data.count;
+              batchDoneRef.current  = 0;
               setBatchQueue(rest);
-              const activeKey = llmKey.trim() || undefined;
-              const activeModel = llmModel.trim() || undefined;
+              const activeKey = llmKeyRef.current.trim() || undefined;
+              const activeModel = llmModelRef.current.trim() || undefined;
               startMigration("", first, {
                 ...(activeKey ? { groqApiKey: activeKey } : {}),
                 ...(activeModel ? { llmModel: activeModel } : {}),
@@ -936,9 +955,11 @@ export function CliApp() {
           </div>
           <div className="mt-1 text-[11px]" style={{ color: C.dim }}>
             Quick start:{" "}
-            <span style={{ color: C.cyan }}>upload</span>
-            <span style={{ color: "#555" }}> → select .java file → </span>
+            <span style={{ color: C.cyan }}>ingest</span>
+            <span style={{ color: "#555" }}> → pick directory → </span>
             <span style={{ color: C.cyan }}>migrate &lt;methodName&gt;</span>
+            <span style={{ color: "#555" }}> or </span>
+            <span style={{ color: C.cyan }}>migrate all</span>
           </div>
         </div>
 
