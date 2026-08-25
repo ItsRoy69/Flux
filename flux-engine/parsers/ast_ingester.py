@@ -37,6 +37,14 @@ class GraphIngester:
             """
             session.run(query, source_method=source_method, target_method=target_method, migration_id=migration_id)
 
+    def ensure_method_node(self, method_name, migration_id):
+        """Guarantee the target method exists as a node even when it has no outgoing edges."""
+        with self.driver.session() as session:
+            session.run(
+                "MERGE (s:Service {name: $name, migration_id: $mid})",
+                name=method_name, mid=migration_id,
+            )
+
 def load_framework_rules(framework_name):
     # Safely navigate from core/ back out to the rules/ folder
     base_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', 'rules'))
@@ -83,8 +91,9 @@ def process_java_file_to_neo4j(file_path, framework, target_method, migration_id
     for path, node in tree.filter(javalang.tree.MethodDeclaration):
         if node.name == target_method:
             print(f"[+] Found method: {target_method}. Analyzing dependencies...")
-            
-                # Hunt for database interactions (Method Invocations)
+            ingester.ensure_method_node(target_method, migration_id)
+
+            # Hunt for database interactions (Method Invocations)
             for _, invoc in node.filter(javalang.tree.MethodInvocation):
                 
                 # Check for local method calls
@@ -187,12 +196,14 @@ def ingest_and_get_context(migration_id: str, file_path: str, target_method: str
     driver = GraphDatabase.driver(uri, auth=(user, password))
     try:
         with driver.session() as session:
-            # Note: Isolation implemented by scoping to migration_id
+            # OPTIONAL MATCH so the source node is returned even when it has no edges
             query = """
-            MATCH (s:Service {name: $method_name, migration_id: $migration_id})-[r]->(target)
+            MATCH (s:Service {name: $method_name, migration_id: $migration_id})
+            OPTIONAL MATCH (s)-[r]->(target)
             RETURN s.name AS source_name, labels(s)[0] AS source_label,
                    type(r) AS rel_type, r.action AS action,
-                   target.name AS target_name, labels(target)[0] AS target_label
+                   target.name AS target_name,
+                   CASE WHEN target IS NOT NULL THEN labels(target)[0] ELSE null END AS target_label
             """
             results = session.run(query, method_name=target_method, migration_id=migration_id)
 
@@ -205,19 +216,20 @@ def ingest_and_get_context(migration_id: str, file_path: str, target_method: str
                 rel = record["rel_type"]
                 action = record["action"]
 
-                if src not in nodes_set:
-                    nodes.append({"id": src, "label": src_lbl})
+                if src and src not in nodes_set:
+                    nodes.append({"id": src, "label": src_lbl or "Service"})
                     nodes_set.add(src)
-                if tgt not in nodes_set:
-                    nodes.append({"id": tgt, "label": tgt_lbl})
+                if tgt and tgt not in nodes_set:
+                    nodes.append({"id": tgt, "label": tgt_lbl or "Service"})
                     nodes_set.add(tgt)
 
-                edges.append({
-                    "source": src,
-                    "target": tgt,
-                    "label": rel,
-                    "action": action
-                })
+                if tgt and rel:
+                    edges.append({
+                        "source": src,
+                        "target": tgt,
+                        "label": rel,
+                        "action": action
+                    })
     finally:
         driver.close()
     print("[+] AST parsing and Neo4j graph injection complete.")
