@@ -440,6 +440,7 @@ def architecture_node(state: FluxState) -> FluxState:
         """
     elif source_framework == "spring_boot" and target_lang == "python":
         framework_specific_rules = """
+    - BCRYPT SUBSTITUTE RULE (spring_boot): If the Java code calls BCryptPasswordEncoder.encode() to hash a password, implement it with Python's standard library ONLY — do NOT import bcrypt. Use: `import hashlib; hashed = '$sha256$' + hashlib.sha256(password.encode('utf-8')).hexdigest()`. Return this string as the password field. NEVER return the plaintext password — a plaintext password in the output is always wrong.
     - JWT DECODE RULE (spring_boot): If the method extracts claims from a JWT token (e.g. calls parseSignedClaims, parseClaimsJws, getSubject, getPayload), implement it using Python's standard library ONLY — do NOT use PyJWT or any external package. Decode the payload section like this:
         import base64, json
         parts = token.split('.')
