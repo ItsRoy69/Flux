@@ -249,10 +249,13 @@ def ingest_all_methods(file_path: str, framework: str, migration_id: str) -> int
         with ingester.driver.session() as session:
             def _batch(tx):
                 for name in nodes:
-                    tx.run("MERGE (s:Service {name: $n, migration_id: $mid})", n=name, mid=migration_id)
+                    tx.run(
+                        "MERGE (s:Service {name: $n, migration_id: $mid}) SET s.declared = true",
+                        n=name, mid=migration_id,
+                    )
                 for (src, tgt) in call_edges:
                     tx.run(
-                        "MERGE (s:Service {name: $s, migration_id: $mid})"
+                        "MERGE (s:Service {name: $s, migration_id: $mid}) SET s.declared = true"
                         " MERGE (t:Service {name: $t, migration_id: $mid})"
                         " MERGE (s)-[:CALLS {migration_id: $mid}]->(t)",
                         s=src, t=tgt, mid=migration_id,

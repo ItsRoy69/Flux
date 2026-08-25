@@ -378,6 +378,7 @@
     <a class="nav-link" href="#env">Environment variables</a>
     <a class="nav-link" href="#api">API endpoints</a>
     <a class="nav-link" href="#validation">Validation tiers</a>
+    <a class="nav-link" href="#languages">Output languages</a>
     <a class="nav-link" href="#troubleshooting">Troubleshooting</a>
   </aside>
 
@@ -390,15 +391,17 @@
       <p class="page-subtitle">
         Flux is an AI-powered code migration engine. It reads legacy Java source code,
         understands the business logic using LLM agents, and generates equivalent
-        Python microservices — then validates them automatically using parity testing.
+        microservices in Python, TypeScript, or Go — then validates them automatically
+        using parity testing.
       </p>
       <div class="tags">
         <span class="tag">Python 3.11+</span>
-        <span class="tag">Next.js 16</span>
+        <span class="tag">Next.js 15</span>
         <span class="tag">LangGraph</span>
         <span class="tag">FastAPI</span>
         <span class="tag">Neo4j</span>
-        <span class="tag">Claude API</span>
+        <span class="tag">Groq LLM</span>
+        <span class="tag">Go · TypeScript</span>
       </div>
     </header>
 
@@ -431,7 +434,7 @@
         </div>
         <div class="status-card">
           <div class="label">LLM</div>
-          <div class="value"><span class="dot-ok"></span>Claude (Anthropic API)</div>
+          <div class="value"><span class="dot-ok"></span>Groq (llama-3.3-70b)</div>
         </div>
       </div>
     </section>
@@ -441,10 +444,10 @@
       <h2>Prerequisites</h2>
       <p>Install these before running Flux:</p>
       <ul style="margin: 0.5rem 0 1rem 1.25rem; color: var(--text-2); line-height: 2;">
-        <li>Python 3.11 or later</li>
+        <li>Python 3.10 or later</li>
         <li>Node.js 20+ and npm</li>
-        <li>Docker and Docker Compose (for Neo4j)</li>
-        <li>An Anthropic API key — <a href="https://console.anthropic.com" target="_blank">console.anthropic.com</a></li>
+        <li>Docker and Docker Compose (for Neo4j) <em>or</em> a Neo4j AuraDB free instance</li>
+        <li>A Groq API key — <a href="https://console.groq.com" target="_blank">console.groq.com</a> (free tier available)</li>
       </ul>
     </section>
 
@@ -484,10 +487,11 @@ pip install -r requirements.txt</code></pre>
             <p>Copy the example file and fill in your keys.</p>
             <pre><code>cp .env.example .env</code></pre>
             <p>Open <code>.env</code> and set at minimum:</p>
-            <pre><code>ANTHROPIC_API_KEY=sk-ant-...
+            <pre><code>GROQ_API_KEY=gsk_...
 NEO4J_URI=bolt://localhost:7687
 NEO4J_USERNAME=neo4j
 NEO4J_PASSWORD=your-password</code></pre>
+            <p>For Neo4j AuraDB (cloud), use <code>neo4j+s://&lt;id&gt;.databases.neo4j.io</code> as the URI.</p>
           </div>
         </div>
 
@@ -750,31 +754,31 @@ router = APIRouter()
           <div class="pipe-connector"><div class="pipe-dot"></div><div class="pipe-line"></div></div>
           <div class="pipe-body">
             <div class="pipe-label">ast_context_node <span class="pipe-tag">core/graph.py</span></div>
-            <div class="pipe-desc">Reads Java source with <code>javalang</code>. Ingests class hierarchy, methods, fields, and call edges into Neo4j. Stores context in pipeline state.</div>
+            <div class="pipe-desc">Reads Java source with <code>javalang</code>. Ingests class hierarchy, methods, fields, and call edges into Neo4j. Stores context in pipeline state. <strong>If Neo4j is unreachable or the adapter fails, the pipeline short-circuits to END immediately</strong> via a conditional edge — no downstream agents run.</div>
           </div>
         </div>
 
         <div class="pipe-node">
           <div class="pipe-connector"><div class="pipe-dot"></div><div class="pipe-line"></div></div>
           <div class="pipe-body">
-            <div class="pipe-label">discovery_agent <span class="pipe-tag">agents/discovery_agent.py</span></div>
-            <div class="pipe-desc">Queries the Neo4j graph. Calls Claude to extract the business formula as a structured Formula IR JSON. Generates golden test cases.</div>
+            <div class="pipe-label">discovery_agent <span class="pipe-tag">core/agents.py</span></div>
+            <div class="pipe-desc">Queries the Neo4j graph. Calls the Groq LLM to extract the business formula as a structured Formula IR JSON. Generates golden test cases. Raises a clear error if the LLM returns prose without a JSON code fence.</div>
           </div>
         </div>
 
         <div class="pipe-node">
           <div class="pipe-connector"><div class="pipe-dot"></div><div class="pipe-line"></div></div>
           <div class="pipe-body">
-            <div class="pipe-label">architecture_agent <span class="pipe-tag">agents/architecture_agent.py</span></div>
-            <div class="pipe-desc">Takes the Formula IR and prompts Claude to write a pure Python function. Retries with validator feedback if tests fail (configurable retry limit).</div>
+            <div class="pipe-label">architecture_agent <span class="pipe-tag">core/agents.py</span></div>
+            <div class="pipe-desc">Takes the Formula IR and prompts the LLM to write a pure function in the target language (Python / TypeScript / Go). Retries with validator feedback if tests fail (up to 3 retries). Intermediate retry failures are suppressed — <code>migration_failed</code> only fires on terminal failure.</div>
           </div>
         </div>
 
         <div class="pipe-node">
           <div class="pipe-connector"><div class="pipe-dot"></div><div class="pipe-line"></div></div>
           <div class="pipe-body">
-            <div class="pipe-label">validator <span class="pipe-tag">core/equivalence.py</span></div>
-            <div class="pipe-desc">Runs generated Python against golden test cases. Uses decimal-normalized diff. Sends failure context back to architecture_agent if any case fails.</div>
+            <div class="pipe-label">validator <span class="pipe-tag">core/validator.py · core/equivalence.py</span></div>
+            <div class="pipe-desc">Runs generated code against golden test cases. Uses decimal-normalized diff — missing expected keys are reported as differences, but extra output keys are ignored. Sends failure context back to architecture_agent if any case fails.</div>
           </div>
         </div>
 
@@ -782,7 +786,7 @@ router = APIRouter()
           <div class="pipe-connector"><div class="pipe-dot"></div></div>
           <div class="pipe-body">
             <div class="pipe-label">wrapper <span class="pipe-tag">core/wrapper.py</span></div>
-            <div class="pipe-desc">Wraps the validated function in a FastAPI (or Express) router using a deterministic template. Writes output to <code>modern-invoices/</code>.</div>
+            <div class="pipe-desc">Wraps the validated function in a service router using a deterministic template — FastAPI for Python, Express for TypeScript, <code>net/http</code> for Go. No LLM involved. Writes output files to <code>modern-invoices/</code>.</div>
           </div>
         </div>
 
@@ -814,8 +818,9 @@ router = APIRouter()
       <span class="dir">source/</span>
         java_adapter.py  <span class="cmt"># Java source code adapter</span>
       <span class="dir">target/</span>
-        fastapi_generator.py  <span class="cmt"># FastAPI output plugin</span>
-        express_generator.py  <span class="cmt"># Express.js output plugin</span>
+        fastapi_generator.py  <span class="cmt"># FastAPI output plugin (Python)</span>
+        express_generator.py  <span class="cmt"># Express.js output plugin (TypeScript)</span>
+        <span class="hl">go_generator.py</span>       <span class="cmt"># net/http output plugin (Go)</span>
     <span class="dir">tests/</span>
       baselines/         <span class="cmt"># Golden fixtures (JSON)</span>
     server.py            <span class="cmt"># FastAPI SSE server (port 8000)</span>
@@ -857,25 +862,52 @@ router = APIRouter()
       <h2>CLI commands</h2>
       <p>Type these in the Flux CLI terminal window (open via the terminal icon in the dock).</p>
 
-      <h3>migrate</h3>
-      <pre><code>migrate &lt;java-file-path&gt; &lt;method-name&gt;
+      <h3>File loading</h3>
+      <pre><code>upload              <span class="comment"># open OS file picker — select a .java or .groovy file</span>
+load                <span class="comment"># alias for upload</span>
+fetch &lt;github-url&gt;  <span class="comment"># load a Java file from a GitHub URL (blob or raw)</span>
+ingest              <span class="comment"># open directory picker — index all .java files into Neo4j</span>
+status              <span class="comment"># show loaded file and active graph stats</span>
+methods             <span class="comment"># list every method indexed in the active graph</span>
+eject               <span class="comment"># unload the current file and clear the active graph</span></code></pre>
 
-<span class="comment"># Example — migrate getGrandTotal from ShoppingCart.java:</span>
-migrate ofbiz-framework/applications/order/src/main/java/org/apache/ofbiz/order/shoppingcart/ShoppingCart.java getGrandTotal
+      <h3>Migration</h3>
+      <pre><code>migrate &lt;method&gt;                  <span class="comment"># migrate a method — resolves from active graph or loaded file</span>
+migrate &lt;method&gt; --lang go        <span class="comment"># migrate to Go (go, typescript, python)</span>
+migrate &lt;method&gt; --lang typescript
+migrate all                       <span class="comment"># batch-migrate every method in the active graph</span>
+migrate &lt;method&gt; --csv &lt;path&gt;    <span class="comment"># use an OpenRewrite CallGraph.csv for AST</span>
+migrate &lt;filepath&gt; &lt;method&gt;      <span class="comment"># migrate by server-side path (local dev only)</span></code></pre>
 
-<span class="comment"># Short form — uses default file and method if omitted:</span>
-migrate</code></pre>
+      <h3>Output target per language</h3>
+      <table class="env-table">
+        <thead><tr><th>--lang</th><th>Generated wrapper</th><th>File ext</th><th>Start command</th></tr></thead>
+        <tbody>
+          <tr><td>python (default)</td><td>FastAPI router</td><td>.py</td><td>python</td></tr>
+          <tr><td>typescript</td><td>Express handler</td><td>.ts</td><td>node</td></tr>
+          <tr><td>go</td><td>net/http handler</td><td>.go</td><td>go run</td></tr>
+        </tbody>
+      </table>
 
-      <h3>clear / clr</h3>
-      <pre><code>clear    <span class="comment"># clears terminal history</span>
-clr      <span class="comment"># alias</span></code></pre>
+      <h3>General</h3>
+      <pre><code>settings    <span class="comment"># set Groq API key, model, and target language (saved in localStorage)</span>
+history     <span class="comment"># show past migrations (persisted in browser localStorage)</span>
+bundle      <span class="comment"># download a zip of all generated files from this session</span>
+clear       <span class="comment"># clear terminal output</span>
+help        <span class="comment"># show all commands</span></code></pre>
 
-      <h3>help</h3>
-      <pre><code>help    <span class="comment"># shows available commands</span></code></pre>
+      <h3>Keyboard shortcuts</h3>
+      <table class="env-table">
+        <thead><tr><th>Key</th><th>Action</th></tr></thead>
+        <tbody>
+          <tr><td>↑</td><td>Recall previous command (cycles back through command history, newest first)</td></tr>
+          <tr><td>↓</td><td>Move forward through history; clears input past the newest entry</td></tr>
+          <tr><td>Enter</td><td>Submit command</td></tr>
+        </tbody>
+      </table>
 
       <div class="callout">
-        You can also trigger migrations via the <strong>Run menu</strong> in the menu bar
-        or by clicking <strong>Run &rarr; Start Migration</strong>.
+        Command history is kept in memory for the current session only — it resets on window close. Use <code>history</code> for persisted migration records.
       </div>
     </section>
 
@@ -889,34 +921,29 @@ clr      <span class="comment"># alias</span></code></pre>
         </thead>
         <tbody>
           <tr>
-            <td>ANTHROPIC_API_KEY</td>
+            <td>GROQ_API_KEY</td>
             <td><span class="req-badge required">required</span></td>
-            <td>Claude API key from <a href="https://console.anthropic.com" target="_blank">console.anthropic.com</a>. Used by both discovery and architecture agents.</td>
+            <td>Groq API key from <a href="https://console.groq.com" target="_blank">console.groq.com</a>. Used by both discovery and architecture agents. Can also be set per-request via the <code>settings</code> CLI command.</td>
           </tr>
           <tr>
             <td>NEO4J_URI</td>
             <td><span class="req-badge required">required</span></td>
-            <td>Neo4j bolt URI. Default: <code>bolt://localhost:7687</code></td>
+            <td>Neo4j bolt URI. Local Docker: <code>bolt://localhost:7687</code>. AuraDB: <code>neo4j+s://&lt;id&gt;.databases.neo4j.io</code></td>
           </tr>
           <tr>
             <td>NEO4J_USERNAME</td>
             <td><span class="req-badge required">required</span></td>
-            <td>Neo4j username. Default: <code>neo4j</code></td>
+            <td>Neo4j username. Local default: <code>neo4j</code>. AuraDB: the short alphanumeric ID shown in the console.</td>
           </tr>
           <tr>
             <td>NEO4J_PASSWORD</td>
             <td><span class="req-badge required">required</span></td>
-            <td>Neo4j password. Set this to whatever you configured in Docker.</td>
-          </tr>
-          <tr>
-            <td>GROQ_API_KEY</td>
-            <td><span class="req-badge optional">optional</span></td>
-            <td>Groq API key for using Groq-hosted models as an alternative to Claude.</td>
+            <td>Neo4j password. Set this to whatever you configured in Docker or AuraDB.</td>
           </tr>
           <tr>
             <td>CEREBRAS_API_KEY</td>
             <td><span class="req-badge optional">optional</span></td>
-            <td>Cerebras API key for Cerebras-hosted inference.</td>
+            <td>Cerebras API key for Cerebras-hosted inference (fallback LLM).</td>
           </tr>
         </tbody>
       </table>
@@ -932,15 +959,29 @@ clr      <span class="comment"># alias</span></code></pre>
       <pre><code><span class="comment"># Request body:</span>
 {
   <span class="str">"file_path"</span>: <span class="str">"path/to/File.java"</span>,
-  <span class="str">"target_method"</span>: <span class="str">"methodName"</span>
+  <span class="str">"target_method"</span>: <span class="str">"methodName"</span>,
+  <span class="str">"target_lang"</span>: <span class="str">"python"</span>   <span class="comment"># optional: "python" | "typescript" | "go"</span>
 }
 
 <span class="comment"># SSE events emitted during migration:</span>
 <span class="str">"migration_started"</span>   <span class="comment"># pipeline begins</span>
 <span class="str">"node"</span>                <span class="comment"># each stage completes (node name + state snapshot)</span>
 <span class="str">"migration_completed"</span> <span class="comment"># all stages passed</span>
+<span class="str">"migration_failed"</span>    <span class="comment"># terminal failure only (not intermediate retries)</span>
 <span class="str">"error"</span>               <span class="comment"># fatal error with traceback</span>
 <span class="str">"stream_end"</span>          <span class="comment"># SSE stream closing</span></code></pre>
+
+      <div class="callout">
+        SSE state snapshots truncate most string fields to 5 KB. Generated code fields
+        (<code>pure_function_source</code>, <code>candidate_source</code>, etc.) get up to 50 KB.
+        For the full source after migration completes, use the code fetch endpoints below.
+      </div>
+
+      <h3>GET /api/migrate/{id}/code/function</h3>
+      <p>Returns the full pure function source (not truncated) for a completed migration.</p>
+
+      <h3>GET /api/migrate/{id}/code/service</h3>
+      <p>Returns the full service wrapper source (FastAPI / Express / Go handler) for a completed migration.</p>
 
       <h3>GET /health</h3>
       <pre><code><span class="comment"># Returns engine status:</span>
@@ -952,34 +993,79 @@ clr      <span class="comment"># alias</span></code></pre>
       <h2>Validation tiers</h2>
       <p>Flux uses a multi-tier shadow validation strategy to ensure the generated Python matches the Java exactly.</p>
 
-      <h3>T1 — Golden fixture tests</h3>
+      <h3>T1 — Golden fixture tests (automatic)</h3>
       <p>
-        The discovery agent generates test cases directly from the code analysis.
-        These run first and are the fastest check.
+        The discovery agent generates test cases directly from code analysis during the
+        migration. These run automatically inside the pipeline — no manual step needed.
+        Failures are fed back to the architecture agent for a retry (up to 3 retries).
+        A T1 failure includes <code>validation_results</code> in the state so the UI can
+        render the diff.
       </p>
 
-      <h3>T2 — Baseline adapter tests</h3>
+      <h3>T3 — Shadow parity (Parity Harness window)</h3>
       <p>
-        <code>FluxBaselineAdapter.java</code> (in <code>ofbiz-framework</code>) runs the
-        original Java method with the same inputs and returns the output. The Python output
-        is compared against this ground truth using decimal-normalized diff.
+        The Parity Harness window lets you manually submit inputs and view the generated
+        function's output side by side with a reference. Use this for edge cases the
+        automatic golden tests don't cover. On migration completion, the Harness fetches
+        the full source from the API (not from the SSE stream) so the Code tab always
+        shows the untruncated output.
       </p>
-      <pre><code><span class="comment"># Run baseline adapter:</span>
-java -cp ofbiz-framework/... org.apache.ofbiz.order.flux.FluxBaselineAdapter</code></pre>
 
-      <h3>T3 — Parity harness (live)</h3>
-      <p>
-        The Parity Harness window in the UI lets you manually submit inputs and compare
-        the Java and Python outputs side by side. Use this for edge cases the automatic
-        tests don't cover.
-      </p>
+      <h3>Equivalence rules</h3>
+      <ul style="margin: 0.5rem 0 0.75rem 1.25rem; color: var(--text-2); font-size: 0.875rem; line-height: 2;">
+        <li>Comparison uses decimal-normalized diff — <code>118.0</code> and <code>118.00</code> match.</li>
+        <li>Only <em>missing</em> expected keys are reported as differences. Extra output keys are allowed.</li>
+        <li>Validation results with status <code>not_applicable</code> or <code>superseded</code> are excluded from the pass/fail score.</li>
+        <li>camelCase → snake_case key collision is detected and raises an error instead of silently dropping one key.</li>
+      </ul>
 
       <div class="callout warn">
         <strong>Decimal rounding note.</strong> Known rounding differences may occur for
         fixtures involving percentage price adjustments. The LLM-generated function may
-        round differently than the Java reference. This is a prompt-engineering issue —
-        not a setup problem. Retry the migration or add explicit rounding in the prompt.
+        round differently than the Java reference. Retry the migration or add explicit
+        rounding instructions in the prompt via the <code>settings</code> command.
       </div>
+    </section>
+
+    <!-- Output languages -->
+    <section class="section" id="languages">
+      <h2>Output languages</h2>
+      <p>Set the target language per-migration with <code>--lang</code>, or globally via <code>settings</code> in the CLI.</p>
+
+      <h3>Python (default) — FastAPI</h3>
+      <p>The pure function is wrapped in a FastAPI router with a Pydantic request/response model and a <code>POST</code> endpoint. Output files: <code>function.py</code> + <code>service.py</code>.</p>
+      <pre><code><span class="kw">from</span> fastapi <span class="kw">import</span> APIRouter
+<span class="kw">from</span> pydantic <span class="kw">import</span> BaseModel
+
+router = APIRouter()
+
+@router.post(<span class="str">"/get-grand-total"</span>)
+<span class="kw">def</span> get_grand_total(req: GetGrandTotalRequest):
+    <span class="kw">return</span> {<span class="str">"result"</span>: logic(**req.dict())}</code></pre>
+
+      <h3>TypeScript — Express</h3>
+      <p>Wrapped in an Express <code>Router</code> with a <code>POST</code> handler. Output files: <code>function.ts</code> + <code>service.ts</code>.</p>
+      <pre><code><span class="kw">import</span> { Router, Request, Response } from <span class="str">'express'</span>;
+<span class="kw">const</span> router = Router();
+
+router.post(<span class="str">'/get-grand-total'</span>, (req: Request, res: Response) => {
+  <span class="kw">const</span> result = getGrandTotal(req.body);
+  res.json({ result });
+});</code></pre>
+
+      <h3>Go — net/http</h3>
+      <p>Wrapped in a standard library <code>net/http</code> handler function. Output files: <code>function.go</code> + <code>service.go</code>.</p>
+      <pre><code><span class="kw">package</span> main
+
+<span class="kw">import</span> (
+    <span class="str">"encoding/json"</span>
+    <span class="str">"net/http"</span>
+)
+
+<span class="kw">func</span> GetGrandTotalHandler(w http.ResponseWriter, r *http.Request) {
+    <span class="comment">// decode request, call logic, encode response</span>
+    json.NewEncoder(w).Encode(map[string]any{<span class="str">"result"</span>: result})
+}</code></pre>
     </section>
 
     <!-- Troubleshooting -->
@@ -1012,6 +1098,21 @@ npm run dev</code></pre>
       <h3>UnicodeDecodeError on Java file</h3>
       <p>The engine reads Java files with <code>errors="replace"</code>, so this should not crash. If you see garbled output in the AST viewer, the source file may be in a non-UTF-8 encoding — convert it first.</p>
       <pre><code>iconv -f latin1 -t utf-8 File.java -o File.java</code></pre>
+
+      <h3>migration_failed fires before all retries are done</h3>
+      <p>This was a bug in earlier versions — fixed. The engine now only emits <code>migration_failed</code> on terminal failures (max retries hit, AST error, Neo4j unreachable). Intermediate retry failures are suppressed. If you still see early failure events, make sure <code>flux-engine/server.py</code> is up to date.</p>
+
+      <h3>Groq model discovery warning on startup</h3>
+      <p>The engine probes the Groq API on startup to discover available models. If <code>GROQ_API_KEY</code> is not set, it logs a warning but still starts. You can provide a per-request key via the <code>settings</code> CLI command instead.</p>
+
+      <h3>Generated code shows as truncated in Parity Harness</h3>
+      <p>SSE snapshots cap code fields at 50 KB. For functions larger than that, the Parity Harness automatically fetches the full source from <code>GET /api/migrate/{id}/code/function</code> after migration completes. If the Code tab still shows truncated output, check that the engine's <code>/api/migrate/</code> route is reachable.</p>
+
+      <h3>Go / TypeScript labels not showing in AST viewer</h3>
+      <p>The AST viewer (AstApp) reads <code>target_lang</code> from the discovery agent state. If the label still says "OUTPUT — PYTHON" after a Go migration, the state snapshot was received before <code>target_lang</code> was set — retry the migration or reload the page.</p>
+
+      <h3>Arrow keys not working in CLI input</h3>
+      <p>Make sure the CLI input field is focused (click inside the terminal window first). Arrow key history is session-only — it resets if you close the CLI window or reload the page.</p>
     </section>
 
     <footer class="page-footer">

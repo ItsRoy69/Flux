@@ -144,6 +144,8 @@ export function CliApp() {
   const [input, setInput] = useState("");
   const [uploadedFile, setUploadedFile] = useState<{ name: string; content: string } | null>(null);
   const [history, setHistory] = useState<React.ReactNode[]>([]);
+  const [cmdHistory, setCmdHistory] = useState<string[]>([]);
+  const [historyIdx, setHistoryIdx] = useState(-1);
 
   const [batchQueue, setBatchQueue] = useState<string[]>([]);
   const [migrationLog, setMigrationLog] = useState<MigrationRecord[]>(() => {
@@ -408,6 +410,8 @@ export function CliApp() {
         return;
       }
       setInput("");
+      setCmdHistory((h) => [cmd, ...h]);
+      setHistoryIdx(-1);
 
       const currentCmdNode = (
         <div key={`cmd-${Date.now()}`} className="flex mt-2 mb-1">
@@ -1164,7 +1168,20 @@ export function CliApp() {
                 <input
                   ref={inputRef}
                   value={input}
-                  onChange={(e) => setInput(e.target.value)}
+                  onChange={(e) => { setInput(e.target.value); setHistoryIdx(-1); }}
+                  onKeyDown={(e) => {
+                    if (e.key === "ArrowUp") {
+                      e.preventDefault();
+                      const next = Math.min(historyIdx + 1, cmdHistory.length - 1);
+                      setHistoryIdx(next);
+                      setInput(cmdHistory[next] ?? "");
+                    } else if (e.key === "ArrowDown") {
+                      e.preventDefault();
+                      const next = historyIdx - 1;
+                      if (next < 0) { setHistoryIdx(-1); setInput(""); }
+                      else { setHistoryIdx(next); setInput(cmdHistory[next] ?? ""); }
+                    }
+                  }}
                   className="w-full bg-transparent outline-none border-none p-0 m-0 font-medium"
                   style={{ color: C.text }}
                   autoFocus

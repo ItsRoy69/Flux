@@ -296,7 +296,7 @@ async def get_graph_methods(graph_id: str):
         driver = _GDB.driver(uri, auth=(user, password))
         with driver.session() as session:
             result = session.run(
-                "MATCH (s:Service {migration_id: $mid}) RETURN s.name AS name ORDER BY s.name",
+                "MATCH (s:Service {migration_id: $mid, declared: true}) RETURN s.name AS name ORDER BY s.name",
                 mid=graph_id,
             )
             names = [r["name"] for r in result]

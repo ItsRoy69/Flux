@@ -6,6 +6,59 @@ AI-powered legacy code modernization engine. Extracts Java methods from monolith
 
 ---
 
+## What's New
+
+### Go and TypeScript output (language-complete)
+
+`target_lang` is now fully wired end-to-end. The pipeline generates the right wrapper for every language — not just Python:
+
+| `target_lang` | Generated wrapper | File extension | Start command |
+|---------------|-------------------|----------------|---------------|
+| `python`      | FastAPI router    | `.py`          | `python`      |
+| `typescript`  | Express handler   | `.ts`          | `node`        |
+| `go`          | `net/http` handler | `.go`         | `go run`      |
+
+### Pipeline routing correctness
+
+- **AST context failure now short-circuits.** When Neo4j ingestion or adapter init fails, the graph takes a conditional edge to `END` immediately — no silent pass-through to the Discovery Agent.
+- **Intermediate retry failures suppressed.** `migration_failed` SSE events only fire on *terminal* failures (neo4j unreachable, ast context error, max retries hit). The UI no longer shows false failures during the retry loop.
+
+### Validation improvements
+
+- **T1 / Shadow failures now include `validation_results`.** State is consistent across all exit paths — no missing keys that break frontend rendering.
+- **Extra output keys no longer fail equivalence.** Only missing *expected* keys are reported as differences — the generated function can return additional fields without penalty.
+- **camelCase → snake_case collision detection.** `normalize_json` raises an error if two keys in the same dict collapse to the same canonical key, preventing silent data loss.
+- **Double `_fix_generator_syntax` removed.** The preemptive call before compile was redundant with the SyntaxError handler — removed to prevent double-patching.
+
+### LLM / agent improvements
+
+- **Model discovery cached.** `_pick_groq_model()` runs once at startup; the discovered model is reused for all subsequent requests including per-request API keys.
+- **Non-Groq model IDs removed.** `openai/gpt-oss-120b`, `qwen/qwen3.6-27b`, `groq/compound` etc. were in the preferred list but are not valid Groq model IDs — removed from both backend and settings dropdown.
+- **`extract_code_block` returns `None` on no fence.** The discovery agent now raises a clear `JSONDecodeError` instead of trying to `json.loads()` an entire prose response.
+
+### Infrastructure
+
+- **Module-level Neo4j driver singleton.** `ast_ingester.py` no longer creates a new driver per call — one connection shared across all ingestion calls.
+- **@Autowired edges scoped to method body.** Class-level `@Autowired` fields are only added as call-graph edges when the field name actually appears in the target method's invocations.
+- **Server-Sent Events data accumulation fixed.** Multi-line SSE `data:` fields are now accumulated with newlines instead of overwriting — correct per the SSE spec.
+- **Prior stream aborted on new migration.** Starting a new migration now cancels any in-flight SSE request from a previous run.
+- **50 KB code field limit in SSE snapshots.** Generated code (up to 50 KB) passes through SSE without truncation. Beyond that, ParityHarness fetches the full source from the API automatically.
+- **ThreadPoolExecutor module-level singleton.** No more per-request executor creation and abandonment.
+
+### UI fixes
+
+- **Parity Harness fetches full source from API** on completion — no more truncated code in the Code tab.
+- **`GENERATED PYTHON` label** is now language-aware (`GENERATED GO`, `GENERATED TYPESCRIPT`, etc.).
+- **AST diff view download links** use the correct file extension per target language.
+- **Graph physics cooldown set to 200 ticks** — prevents continuous simulation after layout stabilizes.
+- **Duplicate controls hint removed** from the 3D graph view.
+- **DockContainer wrapped in error boundary** — a missing app registry entry no longer crashes the entire desktop.
+- **Batch migration refs reset on error** — `migrate all` failure no longer leaves the progress counter in a broken state.
+- **History empty message improved** — says "Run migrate <method> to start" instead of "No migrations yet this session".
+- **↑ / ↓ arrow keys cycle command history** in the CLI input — works like a normal terminal. Newest command first; ↓ past the newest clears the line. Typing resets the cursor.
+
+---
+
 ## Table of Contents
 
 - [Prerequisites](#prerequisites)
@@ -260,6 +313,14 @@ Open `http://localhost:3000`. The terminal UI accepts these commands:
 | `clear` | Clear terminal output |
 | `help` | Show all commands |
 
+**Keyboard shortcuts**
+
+| Key | Action |
+|-----|--------|
+| `↑` | Recall previous command (cycles back through history) |
+| `↓` | Move forward through history; clears line past newest |
+| `Enter` | Submit command |
+
 **Recommended workflow:**
 
 ```
@@ -392,18 +453,22 @@ See [Option C](#option-c--neo4j-auradb-cloud-required-for-deployed-apps) above.
 ```
 POST /api/migrate/stream
   │
-  ├─ Neo4j Health Gate   connected → graph path | bypassed → code-only path
+  ├─ Neo4j Health Gate   connected → graph path | unreachable → END (hard error)
+  │                      bypassed → code-only path
   ├─ AST Ingestion       Java → Neo4j call graph (or OpenRewrite CSV fast-path)
+  │                      failure → END (conditional edge, not silent pass-through)
   ├─ Discovery Agent     LLM → logic_json, formula_ir, test cases
-  ├─ Architecture Agent  LLM → Python implementation (retries up to 3×)
-  ├─ Validator T1        schema probe — all required fields present?
+  ├─ Architecture Agent  LLM → Python/Go/TypeScript function (retries up to 3×)
+  ├─ Validator T1        schema probe — all required output fields present?
   ├─ Validator T3        golden fixtures (committed baseline JSONs)
   ├─ Shadow Validation   cross-check against Discovery test cases
+  │   └── fail → back to Architecture Agent (suppressed in SSE until terminal)
   │
-  └─ Wrapper             generated function → FastAPI router
+  └─ Wrapper             FastAPIGenerator | ExpressGenerator | GoGenerator
+                         (selected by target_lang)
 ```
 
-SSE events: `migration_started`, `node`, `migration_completed`, `migration_failed`, `stream_end`. Heartbeat comment every 30s.
+**SSE events:** `migration_started`, `source_echo`, `node`, `migration_completed`, `migration_failed`, `error`, `stream_end`. Heartbeat comment every 30 s. Intermediate retry failures are suppressed — `migration_failed` only emits on terminal failures (neo4j unreachable, max retries exceeded, ast context failure).
 
 ---
 
@@ -415,24 +480,36 @@ Flux/
 │   ├── core/
 │   │   ├── agents.py        # Discovery + Architecture LLM agents
 │   │   ├── validator.py     # T1 / T3 / Shadow validation tiers
-│   │   ├── equivalence.py   # Decimal normalization + diff
+│   │   ├── equivalence.py   # Decimal normalization + diff (camelCase collision detection)
 │   │   ├── golden.py        # Golden fixture loader
-│   │   ├── graph.py         # LangGraph pipeline orchestration
+│   │   ├── graph.py         # LangGraph pipeline (conditional routing on failures)
 │   │   ├── state.py         # Pipeline state schema (TypedDict)
-│   │   └── wrapper.py       # FastAPI router generator
+│   │   └── wrapper.py       # Target framework generator dispatcher
 │   ├── parsers/
-│   │   └── ast_ingester.py  # Java AST → Neo4j
-│   ├── baselines/           # 7 golden fixtures for getGrandTotal
+│   │   └── ast_ingester.py  # Java AST → Neo4j (module-level driver singleton)
+│   ├── plugins/
+│   │   └── target/
+│   │       ├── fastapi_generator.py  # Python → FastAPI router
+│   │       ├── express_generator.py  # TypeScript → Express handler
+│   │       └── go_generator.py       # Go → net/http handler
+│   ├── baselines/           # Golden fixtures (JSON baseline cases)
 │   └── server.py            # FastAPI entry point (port 8000)
 │
 ├── flux-workspace/       # Next.js 15 frontend
 │   └── src/
 │       ├── app/             # Next.js app router
-│       └── components/      # FluxDesktop, WindowManager, DynamicIsland, FluxWindow
+│       ├── lib/
+│       │   └── migration.tsx    # SSE streaming context (abort, accumulation fixes)
+│       └── components/
+│           └── desktop/
+│               ├── CliApp.tsx       # Terminal UI (batch queue, history, settings)
+│               ├── AstApp.tsx       # AST + Diff viewer (lang-aware labels)
+│               ├── GraphApp.tsx     # 3D knowledge graph (Three.js / react-force-graph-3d)
+│               ├── ParityHarness.tsx # Tier results + code diff (fetches full source from API)
+│               └── FluxDesktop.tsx  # Desktop shell (error boundary, pan/zoom canvas)
 │
-├── ofbiz-framework/         # Migration source (Apache OFBiz Java)
 ├── .env.example             # Environment variable template — copy to .env
-├── docker-compose.yml       # Neo4j + Postgres for local dev
+├── docker-compose.yml       # Neo4j for local dev
 └── requirements.txt
 ```
 
@@ -440,11 +517,13 @@ Flux/
 
 ## Validation Tiers
 
-**T1 — Schema probe:** Executes the generated function with a minimal payload. Checks return type is `dict` with `grand_total: float`. Fails fast on syntax errors.
+**T1 — Formula completeness:** Executes the generated function with the test payload. Checks all required output fields declared in `formula_ir` are present in the response. Fails fast on syntax errors, missing functions, or wrong return types. Returns `validation_results: []` on failure so downstream state is consistent.
 
-**T3 — Golden fixtures:** Runs 7 fixtures from `baselines/getGrandTotal/`. Decimal-normalized comparison with tolerance. Known issue: fixtures with percentage adjustments currently fail due to LLM rounding differences.
+**T3 — Golden fixtures:** Runs every fixture from `baselines/<method>/`. Decimal-normalized comparison (2 decimal places, ROUND_HALF_UP). Fixtures use camelCase→snake_case key normalization with collision detection. Extra keys in the actual output are ignored — only missing expected keys are reported as differences.
 
-**Shadow:** LLM's own generated test cases are cross-checked against the implementation. Catches hallucinated expected values.
+**Shadow — LLM fixture:** LLM-generated test cases from the Discovery Agent are cross-checked against the implementation. Catches hallucinated expected values. Superseded when `baseline_mode=golden_file`.
+
+**Parity report:** Each tier result includes `pass/fail/not_applicable/superseded` status. Score (`tiers_passed/tiers_total`) excludes not-applicable and superseded tiers — it only counts tiers that actually ran.
 
 ---
 
@@ -482,8 +561,8 @@ python flux-cli/flux.py plan --dir ofbiz-framework --output dashboard/data
 | `GET`  | `/api/graph/{graph_id}/methods` | List all method names indexed under a graph (used by `methods` command) |
 | `GET`  | `/api/health` | Liveness probe |
 | `GET`  | `/api/migrate/{id}/files` | List generated files for a completed migration |
-| `GET`  | `/api/migrate/{id}/code/function` | Download generated pure function (`.py` / `.go` / `.ts` depending on `target_lang`) |
-| `GET`  | `/api/migrate/{id}/code/service` | Download generated FastAPI service `.py` |
+| `GET`  | `/api/migrate/{id}/code/function` | Download generated pure function — `.py` / `.go` / `.ts` per `target_lang` |
+| `GET`  | `/api/migrate/{id}/code/service` | Download generated service wrapper — `.py` (FastAPI) / `.go` (net/http) / `.ts` (Express) |
 | `GET`  | `/api/migrate/bundle?ids=id1,id2` | Download a zip of all generated files for the given migration IDs |
 
 **POST `/api/ingest/directory` body:**
@@ -515,7 +594,9 @@ python flux-cli/flux.py plan --dir ofbiz-framework --output dashboard/data
 
 ## Troubleshooting
 
-**Server exits immediately** — `GROQ_API_KEY` missing or invalid. Check `.env`.
+**Server exits immediately** — previously the server would `sys.exit(1)` on a missing `GROQ_API_KEY`. Now it prints a warning and stays running. Requests without a user-supplied `groq_api_key` will fail at migration time, not at startup. Check `.env` if you want a server-default key.
+
+**Invalid Groq API key error** — keys must start with `gsk_`. The server validates the format before starting the pipeline and returns a clear SSE error event.
 
 **Frontend can't reach backend** — set `NEXT_PUBLIC_API_BASE` in `flux-workspace/.env.local`. On Vercel, set it as an environment variable in the project settings.
 
@@ -524,16 +605,22 @@ python flux-cli/flux.py plan --dir ofbiz-framework --output dashboard/data
 2. Wrong credentials → check `NEO4J_USERNAME` and `NEO4J_PASSWORD` in `.env`
 3. AuraDB instance paused → resume it at [console.neo4j.io](https://console.neo4j.io)
 
-To bypass Neo4j and run anyway: pass `"neo4j_bypass": true` in the request body, or `--neo4j-bypass` in the CLI.
+When Neo4j is unreachable the pipeline short-circuits immediately and emits a `migration_failed` event with the cause. To bypass: pass `"neo4j_bypass": true` in the request body.
 
-**`'methodName' returns void` error** — void methods and `main` are not migratable (no return value to translate). Run `methods` to see which methods are indexed (void methods are excluded at ingest time). Pick a method that computes and returns a value.
+**`'methodName' returns void` error** — void methods and `main` are not migratable. Run `methods` to see indexed non-void methods. Void methods are excluded at ingest time.
 
-**`File not found` error in the UI** — the backend cannot find the Java file on its filesystem. On a deployed server, use the `upload` command in the terminal to load a local `.java` file — it is sent as raw content and does not need to exist on the server.
+**Generated code shown truncated in the UI** — the SSE `node` event truncates strings over 50 KB (code fields) to keep payloads small. When migration completes, the Parity Harness fetches the full untruncated source from `/api/migrate/{id}/code/function` automatically.
+
+**`migration_failed` fires mid-run during retries** — this was a known bug (emitting failure events for every retry attempt). Fixed: `migration_failed` only fires when the failure is terminal (neo4j unreachable, ast context failure, or Architecture Agent exhausted all 3 retries).
+
+**`File not found` error in the UI** — on a deployed server, use the `upload` command to load a local `.java` file — it is sent as raw content and does not need to exist on the server.
 
 **javalang parse error in logs** — javalang supports Java 8 syntax only. For Java 9+ codebases, use `--call-graph-csv` with a pre-generated OpenRewrite `CallGraph.csv` to bypass the javalang parser.
 
-**SSE hangs with no events** — check the server terminal for a Python traceback. Server sends heartbeats every 30s; silence beyond that means an internal crash.
+**SSE hangs with no events** — server sends heartbeats every 30 s; silence beyond that means an internal crash. Check the server terminal for a Python traceback.
 
-**Groq model discovery slow on first request** — LLM init is lazy; the HTTP call fires on the first actual migration, not at server start. Cold start on first migration is normal (~1–2s extra).
+**Groq model discovery slow on first request** — LLM init is lazy. Cold start on first migration is normal (~1–2s extra). The discovered model is cached and reused for all subsequent requests, including per-request keys.
 
-**AuraDB instance paused** — free AuraDB instances pause after 3 days without a connection. Log in to [console.neo4j.io](https://console.neo4j.io), find your instance, click **Resume**. It takes ~30s to wake up.
+**Go or TypeScript output says "FastAPI service"** — this was a UI labeling bug. Fixed: the Parity Harness, AST diff view, and download links now reflect the actual target language set in the migration request.
+
+**AuraDB instance paused** — free AuraDB instances pause after 3 days without a connection. Log in to [console.neo4j.io](https://console.neo4j.io), find your instance, click **Resume**. It takes ~30 s to wake up.
