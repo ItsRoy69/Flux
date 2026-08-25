@@ -35,18 +35,34 @@ def _fix_generator_syntax(source: str) -> str:
     """
     Fix 'Generator expression must be parenthesized' in sum() calls.
 
-    The LLM generates:
+    Handles two patterns the LLM produces:
+
+    Single-line:
+        sum(expr for x in iterable, Decimal('0'))
+    →   sum((expr for x in iterable), Decimal('0'))
+
+    Multi-line:
         sum(
             expr
             for x in iterable
         , Decimal('0'))
-
-    which is a SyntaxError. Fix by adding an extra () around the generator:
-        sum((
+    →   sum((
             expr
             for x in iterable
         ), Decimal('0'))
     """
+    # Single-line fix: sum(<genexpr with 'for ... in'>, <start>)
+    # Pattern allows one level of nested parens inside the generator expression
+    # (e.g. x.get('key', 0)) without false-matching balanced constructs.
+    source = re.sub(
+        r'\bsum\((?!\()(?!\[)'
+        r'((?:[^()\n]|\([^)\n]*\))*\bfor\s+\w[\w,\s]*\s+in\b(?:[^()\n]|\([^)\n]*\))*)'
+        r',\s*',
+        r'sum((\1), ',
+        source,
+    )
+
+    # Multi-line fix: comma on its own line after a line ending with 'for x in ...'
     lines = source.split('\n')
     result = []
     for i, line in enumerate(lines):
@@ -78,7 +94,7 @@ def validator_node(state: FluxState) -> FluxState:
     # ------------------------------------------------------------------
     try:
         # Auto-patch known LLM syntax bug before first compile attempt
-        if "Generator expression must be parenthesized" in source or re.search(
+        if re.search(r'\bsum\((?!\()(?!\[)[^)\n]*\bfor\s+\w', source) or re.search(
             r'\bfor\s+\w+\s+in\b.*\n\s*,', source
         ):
             source = _fix_generator_syntax(source)

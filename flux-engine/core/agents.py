@@ -1,6 +1,7 @@
 import os
 import re
 import json
+import threading
 from langchain_groq import ChatGroq
 from langchain_core.prompts import PromptTemplate
 from core.state import FluxState
@@ -10,7 +11,7 @@ from dotenv import load_dotenv
 load_dotenv()
 from langchain_openai import ChatOpenAI
 
-# Initialize the primary LLM
+
 def _pick_groq_model() -> str:
     """Return the best available Groq model for this API key."""
     _preferred = [
@@ -47,20 +48,29 @@ def _pick_groq_model() -> str:
         print(f"[Groq] Model discovery failed ({e}), defaulting to llama-3.1-8b-instant")
         return "llama-3.1-8b-instant"
 
-_groq_model = _pick_groq_model()
-primary_llm = ChatGroq(model=_groq_model, temperature=0.1)
 
-# Wire up Cerebras fallback if the API key is present
-if os.getenv("CEREBRAS_API_KEY"):
-    fallback_llm = ChatOpenAI(
-        model="llama3.1-70b",
-        api_key=os.getenv("CEREBRAS_API_KEY"),
-        base_url="https://api.cerebras.ai/v1",
-        temperature=0.1,
-    )
-    llm = primary_llm.with_fallbacks([fallback_llm])
-else:
-    llm = primary_llm
+# Lazy singleton — defers HTTP model-discovery call until first migration invocation
+_llm_instance = None
+_llm_lock = threading.Lock()
+
+def _get_llm():
+    global _llm_instance
+    if _llm_instance is None:
+        with _llm_lock:
+            if _llm_instance is None:
+                model = _pick_groq_model()
+                primary = ChatGroq(model=model, temperature=0.1)
+                if os.getenv("CEREBRAS_API_KEY"):
+                    fallback = ChatOpenAI(
+                        model="llama3.1-70b",
+                        api_key=os.getenv("CEREBRAS_API_KEY"),
+                        base_url="https://api.cerebras.ai/v1",
+                        temperature=0.1,
+                    )
+                    _llm_instance = primary.with_fallbacks([fallback])
+                else:
+                    _llm_instance = primary
+    return _llm_instance
 
 
 # ==========================================
@@ -169,7 +179,7 @@ def discovery_node(state: FluxState) -> FluxState:
     3. Output ONLY the raw JSON object inside the markdown code block. Do not output any conversational text before or after it.
     """)
 
-    chain = prompt | llm
+    chain = prompt | _get_llm()
 
     max_retries = 3
     parsed_json = None
@@ -366,7 +376,7 @@ def architecture_node(state: FluxState) -> FluxState:
     Output ONLY valid Python code wrapped in a ```python``` block. Do not include markdown explanations.
     """)
     
-    chain = prompt | llm
+    chain = prompt | _get_llm()
     try:
         response = chain.invoke({
             "target_method": state["target_method"],
