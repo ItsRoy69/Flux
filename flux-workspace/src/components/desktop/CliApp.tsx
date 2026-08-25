@@ -152,15 +152,8 @@ export function CliApp() {
     } catch { return []; }
   });
 
-  // Refs so status effect always reads latest values without stale closures
-  const llmKeyRef    = React.useRef(llmKey);
-  const llmModelRef  = React.useRef(llmModel);
-  const graphRef     = React.useRef(ingestedGraph);
   const batchTotalRef = React.useRef(0);
   const batchDoneRef  = React.useRef(0);
-  llmKeyRef.current   = llmKey;
-  llmModelRef.current = llmModel;
-  graphRef.current    = ingestedGraph;
 
   // Combined effect: save history + advance batch queue on each migration finish
   const prevStatusRef = React.useRef(state.status);
@@ -203,11 +196,13 @@ export function CliApp() {
         ]);
         const key   = llmKeyRef.current.trim() || undefined;
         const model = llmModelRef.current.trim() || undefined;
+        const lang  = llmLangRef.current || "python";
         const graph = graphRef.current;
         startMigration("", next, {
           ...(key   ? { groqApiKey: key }   : {}),
           ...(model ? { llmModel: model }   : {}),
           ...(graph ? { graphId: graph.graphId } : {}),
+          targetLang: lang,
         });
         return rest;
       });
@@ -219,12 +214,14 @@ export function CliApp() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [llmKey, setLlmKey] = useState("");
   const [llmModel, setLlmModel] = useState("");
+  const [llmTargetLang, setLlmTargetLang] = useState("python");
   const [showKey, setShowKey] = useState(false);
 
   useEffect(() => {
     try {
       setLlmKey(localStorage.getItem("flux_groq_api_key") || "");
       setLlmModel(localStorage.getItem("flux_llm_model") || "");
+      setLlmTargetLang(localStorage.getItem("flux_target_lang") || "python");
     } catch {}
   }, []);
 
@@ -234,6 +231,7 @@ export function CliApp() {
       else localStorage.removeItem("flux_groq_api_key");
       if (llmModel.trim()) localStorage.setItem("flux_llm_model", llmModel.trim());
       else localStorage.removeItem("flux_llm_model");
+      localStorage.setItem("flux_target_lang", llmTargetLang);
     } catch {}
     setSettingsOpen(false);
     setHistory((h) => [
@@ -243,13 +241,24 @@ export function CliApp() {
         {llmKey.trim()
           ? <span style={{ color: C.dim }}>Using custom Groq key.</span>
           : <span style={{ color: C.dim }}>Using server default key.</span>}
+        {" "}<span style={{ color: C.dim }}>Target: {llmTargetLang}.</span>
       </div>,
     ]);
-  }, [llmKey, llmModel]);
+  }, [llmKey, llmModel, llmTargetLang]);
 
   // ── Directory ingest state ──
   const [ingestedGraph, setIngestedGraph] = useState<{ graphId: string; fileCount: number; methodCount: number } | null>(null);
   const [ingesting, setIngesting] = useState(false);
+
+  // Refs so status effect always reads latest values without stale closures
+  const llmKeyRef   = React.useRef(llmKey);
+  const llmModelRef = React.useRef(llmModel);
+  const llmLangRef  = React.useRef(llmTargetLang);
+  const graphRef    = React.useRef(ingestedGraph);
+  llmKeyRef.current  = llmKey;
+  llmModelRef.current = llmModel;
+  llmLangRef.current  = llmTargetLang;
+  graphRef.current    = ingestedGraph;
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -445,16 +454,20 @@ export function CliApp() {
               <span style={{ color: C.dim }}>Migrate a method (from file or active graph)</span>
               <span style={{ color: C.blue }}>migrate all</span>
               <span style={{ color: C.dim }}>Batch-migrate every method in the active graph</span>
+              <span style={{ color: C.blue }}>migrate &lt;method&gt; --lang go</span>
+              <span style={{ color: C.dim }}>Override target language (python | go | typescript)</span>
               <span style={{ color: C.blue }}>migrate &lt;method&gt; --csv &lt;path&gt;</span>
               <span style={{ color: C.dim }}>Use OpenRewrite CallGraph.csv for high-accuracy AST</span>
-              <span style={{ color: C.blue }}>migrate &lt;filepath&gt; &lt;method&gt;</span>
-              <span style={{ color: C.dim }}>Migrate by server-side path (local dev only)</span>
+              <span style={{ color: C.blue }}>bundle</span>
+              <span style={{ color: C.dim }}>Download a zip of all completed migration files</span>
             </div>
 
             <div className="mb-2" style={{ color: C.dim, fontSize: "11px" }}>GENERAL</div>
             <div className="grid grid-cols-[220px_1fr] gap-x-4 gap-y-1 pl-2">
+              <span style={{ color: C.blue }}>fetch &lt;github-url&gt;</span>
+              <span style={{ color: C.dim }}>Fetch a Java file from GitHub (blob or raw URL)</span>
               <span style={{ color: C.blue }}>settings</span>
-              <span style={{ color: C.dim }}>Set Groq API key and model (stored in browser)</span>
+              <span style={{ color: C.dim }}>Set Groq API key, model, and target language</span>
               <span style={{ color: C.blue }}>history</span>
               <span style={{ color: C.dim }}>Show past migrations (persisted in browser)</span>
               <span style={{ color: C.blue }}>clear</span>
@@ -668,10 +681,12 @@ export function CliApp() {
               setBatchQueue(rest);
               const activeKey = llmKeyRef.current.trim() || undefined;
               const activeModel = llmModelRef.current.trim() || undefined;
+              const activeLang = llmLangRef.current || "python";
               startMigration("", first, {
                 ...(activeKey ? { groqApiKey: activeKey } : {}),
                 ...(activeModel ? { llmModel: activeModel } : {}),
                 graphId: gid,
+                targetLang: activeLang,
               });
               setHistory((h) => [...h,
                 <div key="batch-go" style={{ color: C.cyan }}>
@@ -717,15 +732,20 @@ export function CliApp() {
 
         const rest = parts.slice(restOffset);
         let csvPath: string | undefined;
+        let langOverride: string | undefined;
         for (let i = 0; i < rest.length; i++) {
           if (rest[i] === "--csv" && rest[i + 1]) {
             csvPath = rest[i + 1];
+            i++;
+          } else if (rest[i] === "--lang" && rest[i + 1]) {
+            langOverride = rest[i + 1];
             i++;
           }
         }
 
         const activeKey = llmKey.trim() || undefined;
         const activeModel = llmModel.trim() || undefined;
+        const activeLang = langOverride || llmTargetLang || "python";
         const opts = {
           ...(csvPath ? { callGraphCsvPath: csvPath } : {}),
           ...(uploadedFile && file === uploadedFile.name
@@ -734,8 +754,85 @@ export function CliApp() {
           ...(activeKey ? { groqApiKey: activeKey } : {}),
           ...(activeModel ? { llmModel: activeModel } : {}),
           ...(ingestedGraph ? { graphId: ingestedGraph.graphId } : {}),
+          targetLang: activeLang,
         };
         startMigration(file, method, Object.keys(opts).length ? opts : undefined);
+
+      // ── fetch <github-url> ──
+      } else if (base === "fetch") {
+        const rawUrl = parts[1];
+        if (!rawUrl) {
+          responseNode = (
+            <div key="fetch-err" className="py-1 pl-2" style={{ color: C.red }}>
+              Usage: <span style={{ color: C.cyan }}>fetch &lt;github-url&gt;</span>{" "}
+              (GitHub blob URLs are converted to raw automatically)
+            </div>
+          );
+        } else {
+          // Convert GitHub blob URL → raw URL
+          let resolvedUrl = rawUrl;
+          if (rawUrl.includes("github.com") && rawUrl.includes("/blob/")) {
+            resolvedUrl = rawUrl
+              .replace("github.com", "raw.githubusercontent.com")
+              .replace("/blob/", "/");
+          }
+          setHistory((h) => [...h, currentCmdNode,
+            <div key="fetch-loading" style={{ color: C.dim }}>Fetching {resolvedUrl}…</div>
+          ]);
+          fetch(resolvedUrl)
+            .then((r) => {
+              if (!r.ok) throw new Error(`HTTP ${r.status}`);
+              return r.text();
+            })
+            .then((content) => {
+              const name = resolvedUrl.split("/").pop() || "file.java";
+              setUploadedFile({ name, content });
+              setHistory((h) => [...h,
+                <div key="fetch-ok" className="py-1 pl-2" style={{ color: C.green }}>
+                  [✓] Fetched: <span className="font-semibold">{name}</span>{" "}
+                  <span style={{ color: C.dim }}>({(content.length / 1024).toFixed(1)} KB)</span>
+                  <div style={{ color: C.dim }} className="text-[11px] mt-0.5">
+                    Run: migrate &lt;methodName&gt;
+                  </div>
+                </div>,
+              ]);
+            })
+            .catch((e: Error) => setHistory((h) => [...h,
+              <div key="fetch-fetcherr" style={{ color: C.red }}>Fetch failed: {e?.message ?? String(e)}</div>
+            ]));
+          return;
+        }
+
+      // ── bundle ──
+      } else if (base === "bundle") {
+        const completed = migrationLog.filter((r) => r.status === "completed");
+        if (!completed.length) {
+          responseNode = (
+            <div key="bundle-empty" className="py-1 pl-2" style={{ color: C.red }}>
+              No completed migrations to bundle. Run migrations first.
+            </div>
+          );
+        } else {
+          const ids = completed.slice(0, 20).map((r) => r.id).join(",");
+          const apiBase = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:8000";
+          const bundleUrl = `${apiBase}/api/migrate/bundle?ids=${ids}`;
+          responseNode = (
+            <div key="bundle-ok" className="py-1 pl-2">
+              <div style={{ color: C.cyan }} className="mb-1">
+                Bundle ready — {completed.length} migration{completed.length !== 1 ? "s" : ""}:
+              </div>
+              <a
+                href={bundleUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="text-[12px] underline"
+                style={{ color: C.blue }}
+              >
+                Download flux_bundle.zip
+              </a>
+            </div>
+          );
+        }
 
       // ── unknown ──
       } else {
@@ -755,7 +852,7 @@ export function CliApp() {
         return next;
       });
     },
-    [input, startMigration, history, uploadedFile, llmKey, llmModel, ingestedGraph]
+    [input, startMigration, history, uploadedFile, llmKey, llmModel, llmTargetLang, ingestedGraph, migrationLog]
   );
 
   return (
@@ -888,6 +985,33 @@ export function CliApp() {
                     {m}
                   </button>
                 ))}
+              </div>
+            </div>
+
+            {/* Target Language */}
+            <div className="flex flex-col gap-1.5">
+              <label className="text-[11px] font-bold tracking-widest" style={{ color: C.dim }}>
+                TARGET LANGUAGE
+              </label>
+              <div className="flex gap-2">
+                {(["python", "go", "typescript"] as const).map((lang) => (
+                  <button
+                    key={lang}
+                    onClick={() => setLlmTargetLang(lang)}
+                    className="flex-1 px-3 py-2 rounded text-[12px] font-semibold"
+                    style={{
+                      background: llmTargetLang === lang ? C.cyan : "#1a1a1a",
+                      border: `1px solid ${llmTargetLang === lang ? C.cyan : "rgba(255,255,255,0.12)"}`,
+                      color: llmTargetLang === lang ? "#000" : C.dim,
+                      fontFamily: "inherit",
+                    }}
+                  >
+                    {lang === "python" ? "Python" : lang === "go" ? "Go" : "TypeScript"}
+                  </button>
+                ))}
+              </div>
+              <div className="text-[10px]" style={{ color: C.dim }}>
+                Sets output language for all migrations. Use <span style={{ color: C.cyan }}>--lang go|typescript|python</span> per command to override.
               </div>
             </div>
 

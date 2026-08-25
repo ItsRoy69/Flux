@@ -45,20 +45,21 @@ _generated_files: dict[str, dict[str, str]] = {}
 _generated_dir = os.path.join(os.path.dirname(__file__), "generated")
 
 
-def _save_generated_files(migration_id: str, state_update: dict, target_method: str) -> None:
+def _save_generated_files(migration_id: str, state_update: dict, target_method: str, target_lang: str = "python") -> None:
     safe_name = target_method.replace("<", "").replace(">", "").replace("-", "_")
+    ext = {"go": ".go", "typescript": ".ts"}.get(target_lang, ".py")
     out_dir = os.path.join(_generated_dir, migration_id)
     os.makedirs(out_dir, exist_ok=True)
     saved: dict[str, str] = {}
 
     if state_update.get("pure_function_source"):
-        path = os.path.join(out_dir, f"{safe_name}_function.py")
+        path = os.path.join(out_dir, f"{safe_name}_function{ext}")
         with open(path, "w", encoding="utf-8") as f:
             f.write(state_update["pure_function_source"])
         saved["function"] = path
 
     if state_update.get("wrapped_service_source"):
-        path = os.path.join(out_dir, f"{safe_name}_service.py")
+        path = os.path.join(out_dir, f"{safe_name}_service{ext}")
         with open(path, "w", encoding="utf-8") as f:
             f.write(state_update["wrapped_service_source"])
         saved["service"] = path
@@ -98,6 +99,7 @@ class MigrateRequest(BaseModel):
     groq_api_key: str | None = None   # user-supplied key; overrides server GROQ_API_KEY
     llm_model: str | None = None      # user-selected model ID (e.g. "llama-3.3-70b-versatile")
     graph_id: str | None = None       # pre-built directory graph; skips re-ingestion when set
+    target_lang: str = "python"        # output language: "python" | "go" | "typescript"
 
 
 # ── Helpers ──
@@ -245,6 +247,38 @@ async def get_graph_methods(graph_id: str):
         return {"graph_id": graph_id, "methods": names, "count": len(names)}
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
+
+# ── Bundle / Zip Export Endpoint ──
+@app.get("/api/migrate/bundle")
+async def bundle_migrations(ids: str):
+    """
+    Create a zip of all generated files for the given comma-separated migration IDs.
+    Usage: GET /api/migrate/bundle?ids=mig-abc1,mig-abc2
+    """
+    import zipfile
+    import io as _io
+    from fastapi.responses import Response as _Resp
+
+    requested = [i.strip() for i in ids.split(",") if i.strip()]
+    buf = _io.BytesIO()
+    added = 0
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        for mid in requested:
+            files = _generated_files.get(mid, {})
+            for file_type, path in files.items():
+                if path and os.path.exists(path):
+                    arcname = f"{mid}/{os.path.basename(path)}"
+                    zf.write(path, arcname)
+                    added += 1
+    if not added:
+        raise HTTPException(status_code=404, detail="No generated files found for the given migration IDs.")
+    buf.seek(0)
+    return _Resp(
+        content=buf.read(),
+        media_type="application/zip",
+        headers={"Content-Disposition": "attachment; filename=flux_bundle.zip"},
+    )
 
 
 # ── Directory Ingest Endpoint ──
@@ -446,6 +480,7 @@ async def migrate_stream(request: MigrateRequest):
                 "groq_api_key": request.groq_api_key or None,
                 "llm_model": request.llm_model or None,
                 "graph_id": request.graph_id or None,
+                "target_lang": request.target_lang,
                 "test_payload": {},
                 "expected_legacy_output": {},
                 "formula_ir": None,
@@ -546,7 +581,7 @@ async def migrate_stream(request: MigrateRequest):
 
                         if node_name == "wrapper":
                             _wrapper_done = True
-                            _save_generated_files(migration_id, state_update, request.target_method)
+                            _save_generated_files(migration_id, state_update, request.target_method, request.target_lang)
 
                         # Emit migration_completed only after wrapper node confirms output exists
                         if _validation_passed and _wrapper_done:
@@ -628,7 +663,8 @@ async def download_generated_file(migration_id: str, file_type: str):
     path = files[file_type]
     if not os.path.exists(path):
         raise HTTPException(status_code=410, detail="File was deleted from disk.")
-    return FileResponse(path, media_type="text/x-python", filename=os.path.basename(path))
+    ext_mime = {".go": "text/x-go", ".ts": "application/typescript"}.get(os.path.splitext(path)[1], "text/x-python")
+    return FileResponse(path, media_type=ext_mime, filename=os.path.basename(path))
 
 
 # ── Main entry point ──

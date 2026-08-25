@@ -261,7 +261,7 @@ def discovery_node(state: FluxState) -> FluxState:
 # ==========================================
 def architecture_node(state: FluxState) -> FluxState:
     attempt = state.get('retry_count', 0) + 1
-    print(f"\n[Agent] Architecture: Generating pure python function (Attempt {attempt})...")
+    print(f"\n[Agent] Architecture: Generating output (Attempt {attempt})...")
     
     # Handle the Shadow Validation feedback loop
     feedback_section = ""
@@ -342,25 +342,50 @@ def architecture_node(state: FluxState) -> FluxState:
         print(f"[!] GoldenFileProvider unexpected error: {e}")
 
     source_framework = state.get("source_framework", "ofbiz")
-    
+    target_lang = state.get("target_lang", "python")
+
     migrated_deps = state.get("migrated_dependencies", {})
     deps_str = ""
     if migrated_deps:
-        deps_str = "\n    ALREADY MIGRATED DEPENDENCIES (If your logic calls these, you MUST use their exact Python signatures and behaviors):\n    " + json.dumps(migrated_deps, indent=4).replace("\n", "\n    ")
-    
+        deps_str = "\n    ALREADY MIGRATED DEPENDENCIES (If your logic calls these, you MUST use their exact signatures and behaviors):\n    " + json.dumps(migrated_deps, indent=4).replace("\n", "\n    ")
+
     framework_specific_rules = ""
-    if source_framework == "swing_java":
+    if source_framework == "swing_java" and target_lang == "python":
         framework_specific_rules = """
     - SCOPED SIDE-EFFECTS RULE (swing_java): If the business logic explicitly describes executing a database query where the query *is* the core business decision (e.g., authentication, balance checks), you are PERMITTED to `import sqlite3` and execute the query directly inside the function against `bankmanagementsystem.db`. For other methods where data is just fetched and then calculated, keep the function pure.
     - SQL INJECTION GUARDRAIL (NON-NEGOTIABLE): If you write database access code, you MUST rewrite any legacy string-concatenation SQL (e.g. `cardno = '"+cardno+"'`) into parameterized queries (e.g. `cursor.execute("SELECT ... WHERE cardno = ?", (cardno,))`) to prevent SQL injection vulnerabilities.
         """
 
     safe_method_name = state['target_method'].replace("<", "").replace(">", "").replace("-", "_")
-    prompt = PromptTemplate.from_template("""
-    You are an elite Python Backend Architect. Your job is to convert the abstract 
-    business logic and data requirements JSON below into a production-ready, pure Python function (unless framework rules permit side-effects).
-    
-    CRITICAL ARCHITECTURAL CONSTRAINTS:
+
+    # Language-specific constraints and output instructions
+    if target_lang == "go":
+        lang_role = "Go Backend Engineer"
+        lang_constraints = f"""
+    - Generate a single Go function named `Calculate{safe_method_name.title().replace("_", "")}`.
+    - The function signature MUST be: `func Calculate{safe_method_name.title().replace("_", "")}(request map[string]interface{{}}) (map[string]interface{{}}, error)`.
+    - Use only the Go standard library (no external packages).
+    - Use proper Go error handling — return `nil, fmt.Errorf(...)` on failure.
+    - DYNAMIC COMPUTATION RULE: Iterate over list fields in the input map; never hardcode zero.
+    - RESPONSE CONTRACT RULE: Return all output fields using snake_case string keys. Preserve every component even when zero.
+    - TDD DEBUGGING RULE: If retrying after validation failure, carefully read the feedback and fix the logic.
+    """
+        lang_output = "Output ONLY valid Go code wrapped in a ```go``` block. Do not include markdown explanations."
+    elif target_lang == "typescript":
+        lang_role = "TypeScript/Node.js Backend Engineer"
+        lang_constraints = f"""
+    - Generate a single TypeScript function named `calculate{safe_method_name[0].upper()}{safe_method_name[1:]}`.
+    - The function signature MUST be: `function calculate{safe_method_name[0].upper()}{safe_method_name[1:]}(request: Record<string, unknown>): Record<string, unknown>`.
+    - Use only the TypeScript/Node.js standard library (no external packages like lodash or axios).
+    - Use proper TypeScript types. Do NOT write async functions.
+    - DYNAMIC COMPUTATION RULE: Iterate over array fields in the input; never hardcode zero.
+    - RESPONSE CONTRACT RULE: Return all output fields using snake_case string keys. Preserve every component even when zero.
+    - TDD DEBUGGING RULE: If retrying after validation failure, carefully read the feedback and fix the logic.
+    """
+        lang_output = "Output ONLY valid TypeScript code wrapped in a ```typescript``` block. Do not include markdown explanations."
+    else:  # python (default)
+        lang_role = "Python Backend Architect"
+        lang_constraints = f"""
     - Generate a single pure Python function named `calculate_{safe_method_name}`.
     - The function MUST accept exactly one argument named `request` of type `dict` (or `Any`).
     - The function MUST return a `dict`.
@@ -374,30 +399,38 @@ def architecture_node(state: FluxState) -> FluxState:
     - FORMULA COMPLETENESS RULE: If the business logic contains a formula or multiple output components, use every required component in the final calculation. Do not return one component as the grand total.
     - RESPONSE CONTRACT RULE: Return all output fields described by the business logic, using stable snake_case names. Preserve every component even when its value is zero.
     - TDD DEBUGGING RULE: If you are retrying because a previous attempt failed validation, look extremely closely at the `validation_feedback`. The feedback will now include the exact `Input Payload` that caused the failure, the legacy `Expected Trace` (intermediate math steps), and the specific `Differences`. Use this concrete data to trace your code's execution, identify exactly why your logic calculated the wrong value for that payload, and fix the bug in your next version.
-    {framework_specific_rules}
-    
-    {golden_contract_section}
-    
-    {feedback_section}
-    {deps_str}
-    
+    {{framework_specific_rules}}
+    {{golden_contract_section}}
+    """
+        lang_output = "Output ONLY valid Python code wrapped in a ```python``` block. Do not include markdown explanations."
+
+    prompt = PromptTemplate.from_template(f"""
+    You are an elite {lang_role}. Your job is to convert the abstract
+    business logic and data requirements JSON below into a production-ready function.
+
+    CRITICAL ARCHITECTURAL CONSTRAINTS:
+    {lang_constraints}
+
+    {{{{feedback_section}}}}
+    {{{{deps_str}}}}
+
     Abstract Business Logic & Data Schema:
-    {logic_json}
-    
-    Output ONLY valid Python code wrapped in a ```python``` block. Do not include markdown explanations.
+    {{{{logic_json}}}}
+
+    {lang_output}
     """)
     
     chain = prompt | _make_llm(state.get("groq_api_key"), state.get("llm_model"))
+    invoke_vars: dict = {
+        "logic_json": state["logic_json"],
+        "feedback_section": feedback_section,
+        "deps_str": deps_str,
+    }
+    if target_lang == "python":
+        invoke_vars["golden_contract_section"] = golden_contract_section
+        invoke_vars["framework_specific_rules"] = framework_specific_rules
     try:
-        response = chain.invoke({
-            "target_method": state["target_method"],
-            "safe_method_name": safe_method_name,
-            "logic_json": state["logic_json"],
-            "feedback_section": feedback_section,
-            "golden_contract_section": golden_contract_section,
-            "framework_specific_rules": framework_specific_rules,
-            "deps_str": deps_str,
-        })
+        response = chain.invoke(invoke_vars)
     except Exception as e:
         print(f"[!] Architecture chain.invoke() failed: {e}")
         return {
@@ -408,9 +441,10 @@ def architecture_node(state: FluxState) -> FluxState:
             "error": f"LLM invocation failed: {e}",
         }
 
-    pure_function_source = extract_code_block(response.content, "python")
-    
-    print("[+] Architecture Complete. Pure Python function generated.")
+    code_lang = target_lang if target_lang in ("go", "typescript") else "python"
+    pure_function_source = extract_code_block(response.content, code_lang)
+
+    print(f"[+] Architecture Complete. {target_lang} function generated.")
     return {
         "pure_function_source": pure_function_source,
         "candidate_source": pure_function_source,

@@ -20,6 +20,7 @@ class FluxState(TypedDict):
     groq_api_key: NotRequired[str]         # User-supplied Groq API key (overrides server env var)
     llm_model: NotRequired[str]            # User-selected model ID (e.g. "llama-3.3-70b-versatile")
     graph_id: NotRequired[str]             # Pre-built directory graph namespace; skips re-ingestion when set
+    target_lang: NotRequired[str]          # Output language: "python" (default) | "go" | "typescript"
     migrated_dependencies: NotRequired[Dict[str, Dict[str, Any]]] # Contract dictionary for injected context
 
     # ==========================================

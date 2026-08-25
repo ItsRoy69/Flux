@@ -80,6 +80,7 @@ export interface MigrationOptions {
   groqApiKey?: string;   // user-supplied Groq API key (overrides server default)
   llmModel?: string;     // user-selected model ID
   graphId?: string;      // pre-built directory graph_id; skips re-ingestion on server
+  targetLang?: string;   // output language: "python" | "go" | "typescript"
 }
 
 interface MigrationContextValue {
@@ -169,6 +170,7 @@ export function MigrationProvider({ children }: { children: React.ReactNode }) {
               ...(options?.groqApiKey ? { groq_api_key: options.groqApiKey } : {}),
               ...(options?.llmModel ? { llm_model: options.llmModel } : {}),
               ...(options?.graphId ? { graph_id: options.graphId } : {}),
+              ...(options?.targetLang ? { target_lang: options.targetLang } : {}),
             }),
             signal: controller.signal,
           });
