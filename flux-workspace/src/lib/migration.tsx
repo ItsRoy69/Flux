@@ -57,12 +57,15 @@ export type MigrationStatus =
 export interface MigrationState {
   status: MigrationStatus;
   migrationId: string | null;
+  filePath: string | null;
+  targetMethod: string | null;
   events: MigrationEvent[];
   neo4jContext: Neo4jContext | null;
   discoveryData: Record<string, unknown> | null;
   architectureData: Record<string, unknown> | null;
   validatorData: Record<string, unknown> | null;
   parityReport: ParityReport | null;
+  wrappedServiceSource: string | null;
   error: string | null;
   currentNode: string | null;
   retryCount: number;
@@ -85,12 +88,15 @@ export function useMigration(): MigrationContextValue {
 const INITIAL_STATE: MigrationState = {
   status: "idle",
   migrationId: null,
+  filePath: null,
+  targetMethod: null,
   events: [],
   neo4jContext: null,
   discoveryData: null,
   architectureData: null,
   validatorData: null,
   parityReport: null,
+  wrappedServiceSource: null,
   error: null,
   currentNode: null,
   retryCount: 0,
@@ -206,7 +212,9 @@ export function MigrationProvider({ children }: { children: React.ReactNode }) {
                 if (eventType === "migration_started") {
                   setState((prev) => ({
                     ...prev,
-                    migrationId: payload.migration_id,
+                    migrationId: payload.migration_id as string,
+                    filePath: (payload.file_path as string) ?? null,
+                    targetMethod: (payload.target_method as string) ?? null,
                     currentNode: "starting",
                   }));
                   addEvent("migration_started", undefined, payload);
@@ -245,6 +253,9 @@ export function MigrationProvider({ children }: { children: React.ReactNode }) {
 
                     if (nodeName === "wrapper") {
                       updates.status = "completed";
+                      if (nodeState.wrapped_service_source) {
+                        updates.wrappedServiceSource = nodeState.wrapped_service_source as string;
+                      }
                     }
 
                     return { ...prev, ...updates };

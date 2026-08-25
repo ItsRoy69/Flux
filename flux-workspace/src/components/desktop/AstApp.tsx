@@ -2,8 +2,8 @@
 
 import React from "react";
 import { useMigration } from "@/lib/migration";
+import type { GraphNode, GraphEdge } from "@/lib/migration";
 
-/* ── Subtle Monochrome + 2 Accent Palette ── */
 const T = {
   bg:      "#000000",
   surface: "#0A0A0A",
@@ -14,9 +14,10 @@ const T = {
   muted:   "#525252",
   accent:  "#E5E5E5",
   subtle:  "#1E1E1E",
-  // Exactly 2 accent colors for AST highlights
-  hi1:     "#3b82f6",   // blue - extracted dependencies
-  hi2:     "#8b5cf6",   // purple - keywords & return
+  hi1:     "#3b82f6",
+  hi2:     "#8b5cf6",
+  green:   "#22c55e",
+  red:     "#f85149",
 };
 
 function PipelineStep({ label, done }: { label: string; done: boolean }) {
@@ -24,8 +25,8 @@ function PipelineStep({ label, done }: { label: string; done: boolean }) {
     <div className="flex items-center gap-3">
       <div
         className="w-2.5 h-2.5 rounded-full shrink-0"
-        style={{ 
-          background: done ? T.accent : T.surface2, 
+        style={{
+          background: done ? T.accent : T.surface2,
           border: `1px solid ${done ? T.accent : T.border}`
         }}
       />
@@ -39,132 +40,148 @@ function PipelineStep({ label, done }: { label: string; done: boolean }) {
   );
 }
 
-function HighlightedJavaCode({ targetId, extractedNodes }: { targetId: string | null, extractedNodes: string[] }) {
-  const isExtracted = (name: string) => extractedNodes.includes(name);
+function DynamicAstView({
+  targetMethod,
+  nodes,
+  edges,
+}: {
+  targetMethod: string;
+  nodes: GraphNode[];
+  edges: GraphEdge[];
+}) {
+  if (nodes.length === 0) {
+    return (
+      <div className="flex flex-col items-center justify-center h-full gap-3 py-16" style={{ color: T.muted }}>
+        <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
+          <circle cx="12" cy="12" r="10" />
+          <path d="M12 8v4M12 16h.01" />
+        </svg>
+        <span className="text-[12px] italic">Run a migration to see the AST analysis.</span>
+      </div>
+    );
+  }
+
+  const deps = edges.filter(e => e.source === targetMethod);
+  const allTargets = new Set(deps.map(e => e.target));
+  const reads  = deps.filter(e => e.action === "READ");
+  const writes = deps.filter(e => e.action === "WRITE");
+  const calls  = deps.filter(e => e.action === null || (e.action !== "READ" && e.action !== "WRITE"));
 
   return (
-    <div className="font-mono text-[13px] leading-[1.8] w-full min-w-max">
-      <div style={{ color: T.muted }}>{"/**"}</div>
-      <div style={{ color: T.muted }}>{" * AST Parser resolving dependencies for "}{targetId ?? "target"}{"..."}</div>
-      <div style={{ color: T.muted }}>{" */"}</div>
-      <div className="mt-2 flex">
-        <span style={{ color: T.hi2, width: "60px" }}>public</span>
-        <span style={{ color: T.dim, width: "90px" }}>BigDecimal</span>
-        <span style={{ color: T.text }} className="font-bold">getGrandTotal</span>
-        <span style={{ color: T.dim }}>() {'{'}</span>
+    <div className="font-mono text-[13px] leading-[1.9] w-full min-w-max">
+      <div style={{ color: T.muted }}>{"// AST-extracted method — Neo4j graph context"}</div>
+      <div className="mt-3 flex gap-2">
+        <span style={{ color: T.hi2 }}>public</span>
+        <span style={{ color: T.dim }}>Object</span>
+        <span style={{ color: T.text }} className="font-bold">{targetMethod}</span>
+        <span style={{ color: T.dim }}>(…) {"{"}</span>
       </div>
-      
-      <div className="pl-8 border-l border-dashed mt-2" style={{ borderColor: T.border }}>
-        <div>
-          <span style={{ color: T.dim }}>BigDecimal</span> <span style={{ color: T.text }}>grandTotal = BigDecimal.ZERO;</span>
-        </div>
-        
-        <div className="mt-4" style={{ color: T.muted }}>// Extracted AST Dependency</div>
-        <div>
-          <span style={{ color: T.dim }}>grandTotal = grandTotal.</span><span style={{ color: T.text }}>add</span>(
-          <span 
-            className="px-1.5 py-0.5 mx-0.5 rounded font-medium transition-colors" 
-            style={{ 
-              background: isExtracted("getSubTotal") ? T.hi1 + "20" : "transparent",
-              color: isExtracted("getSubTotal") ? T.hi1 : T.dim 
-            }}
-          >
-            getSubTotal()
-          </span>);
-        </div>
-        
-        <div className="mt-4" style={{ color: T.muted }}>// Extracted AST Dependency</div>
-        <div>
-          <span style={{ color: T.dim }}>grandTotal = grandTotal.</span><span style={{ color: T.text }}>add</span>(
-          <span 
-            className="px-1.5 py-0.5 mx-0.5 rounded font-medium transition-colors" 
-            style={{ 
-              background: isExtracted("getTotalShipping") ? T.hi1 + "20" : "transparent", 
-              color: isExtracted("getTotalShipping") ? T.hi1 : T.dim 
-            }}
-          >
-            getTotalShipping()
-          </span>);
-        </div>
 
-        <div className="mt-4" style={{ color: T.muted }}>// Extracted AST Dependency</div>
-        <div>
-          <span style={{ color: T.dim }}>grandTotal = grandTotal.</span><span style={{ color: T.text }}>add</span>(
-          <span 
-            className="px-1.5 py-0.5 mx-0.5 rounded font-medium transition-colors" 
-            style={{ 
-              background: isExtracted("getTotalSalesTax") ? T.hi1 + "20" : "transparent", 
-              color: isExtracted("getTotalSalesTax") ? T.hi1 : T.dim 
-            }}
-          >
-            getTotalSalesTax()
-          </span>);
-        </div>
+      <div className="pl-8 border-l border-dashed mt-3 space-y-4" style={{ borderColor: T.border }}>
 
-        <div className="mt-4" style={{ color: T.muted }}>// Extracted AST Dependency</div>
-        <div>
-          <span style={{ color: T.dim }}>grandTotal = grandTotal.</span><span style={{ color: T.text }}>add</span>(
-          <span 
-            className="px-1.5 py-0.5 mx-0.5 rounded font-medium transition-colors" 
-            style={{ 
-              background: isExtracted("getOrderOtherAdjustmentTotal") ? T.hi1 + "20" : "transparent", 
-              color: isExtracted("getOrderOtherAdjustmentTotal") ? T.hi1 : T.dim 
-            }}
-          >
-            getOrderOtherAdjustmentTotal()
-          </span>);
-        </div>
+        {calls.length > 0 && (
+          <div>
+            <div style={{ color: T.muted }} className="mb-1">{"// Method calls"}</div>
+            {calls.map((e, i) => (
+              <div key={i}>
+                <span style={{ color: T.dim }}>invoke </span>
+                <span
+                  className="px-1.5 py-0.5 mx-0.5 rounded font-medium"
+                  style={{ background: T.hi1 + "20", color: T.hi1 }}
+                >
+                  {e.target}()
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
 
-        <div className="mt-4" style={{ color: T.muted }}>// Extracted AST Dependency</div>
-        <div>
-          <span style={{ color: T.dim }}>grandTotal = grandTotal.</span><span style={{ color: T.text }}>add</span>(
-          <span 
-            className="px-1.5 py-0.5 mx-0.5 rounded font-medium transition-colors" 
-            style={{ 
-              background: isExtracted("getOrderGlobalAdjustments") ? T.hi1 + "20" : "transparent", 
-              color: isExtracted("getOrderGlobalAdjustments") ? T.hi1 : T.dim 
-            }}
-          >
-            getOrderGlobalAdjustments()
-          </span>);
-        </div>
+        {reads.length > 0 && (
+          <div>
+            <div style={{ color: T.muted }} className="mb-1">{"// Database reads"}</div>
+            {reads.map((e, i) => (
+              <div key={i}>
+                <span style={{ color: T.dim }}>READ </span>
+                <span
+                  className="px-1.5 py-0.5 mx-0.5 rounded font-medium"
+                  style={{ background: "#0ea5e920", color: "#0ea5e9" }}
+                >
+                  {e.target}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
 
-        <div className="mt-4">
-          <span style={{ color: T.hi2 }}>return</span> <span style={{ color: T.text }}>grandTotal;</span>
+        {writes.length > 0 && (
+          <div>
+            <div style={{ color: T.muted }} className="mb-1">{"// Database writes"}</div>
+            {writes.map((e, i) => (
+              <div key={i}>
+                <span style={{ color: T.dim }}>WRITE </span>
+                <span
+                  className="px-1.5 py-0.5 mx-0.5 rounded font-medium"
+                  style={{ background: "#f8514920", color: T.red }}
+                >
+                  {e.target}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {deps.length === 0 && (
+          <div style={{ color: T.muted }}>{"// No external dependencies detected"}</div>
+        )}
+
+        <div>
+          <span style={{ color: T.hi2 }}>return</span>
+          <span style={{ color: T.dim }}> …;</span>
         </div>
       </div>
-      <div className="mt-2" style={{ color: T.dim }}>{'}'}</div>
+
+      <div className="mt-2" style={{ color: T.dim }}>{"}"}</div>
+
+      {allTargets.size > 0 && (
+        <div className="mt-6 pt-4 text-[11px]" style={{ borderTop: `1px dashed ${T.border}`, color: T.muted }}>
+          {allTargets.size} resolved dependency node{allTargets.size !== 1 ? "s" : ""}
+        </div>
+      )}
     </div>
   );
 }
 
 export function AstApp() {
   const { state } = useMigration();
-  const { neo4jContext, discoveryData } = state;
+  const { neo4jContext, discoveryData, filePath, targetMethod: stateMethod } = state;
 
-  const nodes = neo4jContext?.nodes ?? [];
-  const edges = neo4jContext?.edges ?? [];
-  const targetId = edges.length > 0 ? edges[0].source : (nodes[0]?.id || "getGrandTotal");
-  const extractedNodeIds = nodes.map((n: { id: string }) => n.id);
+  const nodes = (neo4jContext?.nodes ?? []) as GraphNode[];
+  const edges = (neo4jContext?.edges ?? []) as GraphEdge[];
 
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const disc = discoveryData as any;
-  const formulaIr = disc?.formula_ir ?? null;
+  const targetId = stateMethod
+    ?? (edges.length > 0 ? edges[0].source : (nodes[0]?.id ?? "method"));
+
+  const disc = discoveryData as Record<string, unknown> | null;
+  const formulaIr = disc?.formula_ir as Record<string, unknown> | null ?? null;
+
+  const filename = filePath
+    ? (filePath.replace(/\\/g, "/").split("/").pop() ?? filePath)
+    : null;
 
   return (
     <div className="flex h-full overflow-hidden" style={{ background: T.bg, color: T.text }}>
-      
+
       {/* ── LEFT SIDEBAR ── */}
       <div className="w-[280px] shrink-0 flex flex-col" style={{ borderRight: `1px solid ${T.border}`, background: T.surface }}>
-        
+
         {/* Pipeline Section */}
         <div className="p-5" style={{ borderBottom: `1px solid ${T.border}` }}>
           <div className="text-[10px] font-bold tracking-widest mb-4" style={{ color: T.dim }}>AST PIPELINE</div>
           <div className="space-y-4">
-            <PipelineStep label="Source Parsed" done={!!neo4jContext} />
-            <PipelineStep label="Graph Ingested" done={!!neo4jContext} />
+            <PipelineStep label="Source Parsed"   done={!!neo4jContext} />
+            <PipelineStep label="Graph Ingested"  done={!!neo4jContext} />
             <PipelineStep label="Logic Extracted" done={!!discoveryData} />
-            <PipelineStep label="Formula Derived" done={!!discoveryData} />
+            <PipelineStep label="Formula Derived" done={!!formulaIr} />
           </div>
         </div>
 
@@ -176,12 +193,12 @@ export function AstApp() {
               {nodes.length}
             </span>
           </div>
-          
+
           <div className="flex-1 overflow-auto p-3 space-y-1">
             {nodes.length > 0 ? (
-              nodes.map((n: { id: string }) => (
-                <div 
-                  key={n.id} 
+              nodes.map((n) => (
+                <div
+                  key={n.id}
                   className="flex items-center gap-3 px-3 py-2 rounded-md cursor-default hover:bg-white/5 transition-colors"
                 >
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke={n.id === targetId ? T.accent : T.dim} strokeWidth="2">
@@ -195,7 +212,7 @@ export function AstApp() {
               ))
             ) : (
               <div className="px-3 py-4 text-[12px] italic text-center" style={{ color: T.muted }}>
-                Awaiting AST parse...
+                Awaiting AST parse…
               </div>
             )}
           </div>
@@ -204,25 +221,29 @@ export function AstApp() {
 
       {/* ── RIGHT MAIN AREA ── */}
       <div className="flex-1 flex flex-col min-w-0">
-        
+
         {/* Editor Header */}
         <div className="h-[48px] shrink-0 flex items-center px-5 gap-3" style={{ borderBottom: `1px solid ${T.border}`, background: T.surface2 }}>
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke={T.dim} strokeWidth="2">
             <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
             <polyline points="14 2 14 8 20 8" />
           </svg>
-          <span className="text-[13px] font-medium" style={{ color: T.text }}>ShoppingCart.java</span>
-          <span className="ml-auto text-[11px] font-mono px-2 py-1 rounded" style={{ background: T.bg, color: T.dim, border: `1px solid ${T.border}` }}>
-            {targetId}()
+          <span className="text-[13px] font-medium" style={{ color: T.text }}>
+            {filename ?? "awaiting source…"}
           </span>
+          {targetId && (
+            <span className="ml-auto text-[11px] font-mono px-2 py-1 rounded" style={{ background: T.bg, color: T.dim, border: `1px solid ${T.border}` }}>
+              {targetId}()
+            </span>
+          )}
         </div>
 
         {/* Source Code Container */}
         <div className="flex-1 overflow-auto p-6 bg-[#000000]">
-          <HighlightedJavaCode targetId={targetId} extractedNodes={extractedNodeIds} />
+          <DynamicAstView targetMethod={targetId} nodes={nodes} edges={edges} />
         </div>
 
-        {/* Bottom Formula IR Pane (Only visible when derived) */}
+        {/* Bottom Formula IR Pane */}
         {formulaIr && (
           <div className="shrink-0 p-5 shadow-2xl" style={{ borderTop: `1px solid ${T.border}`, background: T.surface }}>
             <div className="flex items-center gap-2 mb-3">
@@ -233,19 +254,19 @@ export function AstApp() {
                 EXTRACTED FORMULA (IR)
               </span>
             </div>
-            
+
             <div className="font-mono text-[13px] bg-[#000000] border rounded-lg p-4" style={{ borderColor: T.border }}>
               <div className="flex items-center gap-3">
                 <span style={{ color: T.dim }}>Target:</span>
-                <span style={{ color: T.text }} className="font-semibold">{formulaIr.method_name}</span>
+                <span style={{ color: T.text }} className="font-semibold">{String(formulaIr.method_name ?? targetId)}</span>
               </div>
               <div className="flex items-center gap-3 mt-2">
                 <span style={{ color: T.dim }}>Logic:</span>
-                <span style={{ color: T.text }} className="font-semibold">{formulaIr.formula}</span>
+                <span style={{ color: T.text }} className="font-semibold">{String(formulaIr.formula ?? "")}</span>
               </div>
-              
+
               <div className="mt-4 pt-3 flex gap-6 overflow-x-auto" style={{ borderTop: `1px dashed ${T.border}` }}>
-                {(formulaIr.formula_terms ?? []).map((t: { name: string; source_method: string }, i: number) => (
+                {((formulaIr.formula_terms ?? []) as { name: string; source_method: string }[]).map((t, i) => (
                   <div key={i} className="flex items-center gap-2 shrink-0 bg-white/5 px-2 py-1 rounded">
                     <span style={{ color: T.text }}>{t.name}</span>
                     <span style={{ color: T.muted }}>→</span>

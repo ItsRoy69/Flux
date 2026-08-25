@@ -16,9 +16,9 @@ import traceback
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
+from fastapi.responses import StreamingResponse, FileResponse
 from pydantic import BaseModel
 
 # ── Path setup ──
@@ -38,6 +38,32 @@ if _missing_vars:
 
 # Import the REAL compiled LangGraph pipeline
 from core.graph import flux_pipeline
+
+# ── In-memory file registry (migration_id → {function: path, service: path}) ──
+_generated_files: dict[str, dict[str, str]] = {}
+_generated_dir = os.path.join(os.path.dirname(__file__), "generated")
+
+
+def _save_generated_files(migration_id: str, state_update: dict, target_method: str) -> None:
+    safe_name = target_method.replace("<", "").replace(">", "").replace("-", "_")
+    out_dir = os.path.join(_generated_dir, migration_id)
+    os.makedirs(out_dir, exist_ok=True)
+    saved: dict[str, str] = {}
+
+    if state_update.get("pure_function_source"):
+        path = os.path.join(out_dir, f"{safe_name}_function.py")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(state_update["pure_function_source"])
+        saved["function"] = path
+
+    if state_update.get("wrapped_service_source"):
+        path = os.path.join(out_dir, f"{safe_name}_service.py")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(state_update["wrapped_service_source"])
+        saved["service"] = path
+
+    if saved:
+        _generated_files[migration_id] = saved
 
 
 # ── FastAPI App ──
@@ -318,6 +344,7 @@ async def migrate_stream(request: MigrateRequest):
 
                     if node_name == "wrapper":
                         _wrapper_done = True
+                        _save_generated_files(migration_id, state_update, request.target_method)
 
                     # Emit migration_completed only after wrapper node confirms output exists
                     if _validation_passed and _wrapper_done:
@@ -366,6 +393,33 @@ async def migrate_stream(request: MigrateRequest):
             "X-Accel-Buffering": "no",
         },
     )
+
+
+# ── Generated code retrieval ──
+@app.get("/api/migrate/{migration_id}/files")
+async def list_generated_files(migration_id: str):
+    """Return paths and metadata for files generated in a migration run."""
+    if migration_id not in _generated_files:
+        raise HTTPException(status_code=404, detail=f"No generated files for migration '{migration_id}'")
+    files = _generated_files[migration_id]
+    return {
+        "migration_id": migration_id,
+        "files": {k: os.path.basename(v) for k, v in files.items()},
+    }
+
+
+@app.get("/api/migrate/{migration_id}/code/{file_type}")
+async def download_generated_file(migration_id: str, file_type: str):
+    """Download a specific generated file (function | service)."""
+    if migration_id not in _generated_files:
+        raise HTTPException(status_code=404, detail=f"No generated files for migration '{migration_id}'")
+    files = _generated_files[migration_id]
+    if file_type not in files:
+        raise HTTPException(status_code=404, detail=f"File type '{file_type}' not found. Available: {list(files.keys())}")
+    path = files[file_type]
+    if not os.path.exists(path):
+        raise HTTPException(status_code=410, detail="File was deleted from disk.")
+    return FileResponse(path, media_type="text/x-python", filename=os.path.basename(path))
 
 
 # ── Main entry point ──

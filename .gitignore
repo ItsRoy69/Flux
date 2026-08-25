@@ -84,6 +84,7 @@ ofbiz-framework/
 
 # Generated migration output
 modern-invoices/
+flux-engine/generated/
 *_output.json
 *_parity_report.json
 *_logic.json
