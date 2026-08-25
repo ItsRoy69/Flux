@@ -4,6 +4,13 @@ import React, { useRef, useEffect, useMemo, useCallback, useState } from "react"
 import { useMigration, type GraphNode, type GraphEdge } from "@/lib/migration";
 import dynamic from "next/dynamic";
 
+// Lazy singleton — avoids re-requiring three on every animation-frame callback
+let _THREE: typeof import("three") | null = null;
+const getThree = (): typeof import("three") => {
+  if (!_THREE) _THREE = require("three") as typeof import("three");
+  return _THREE;
+};
+
 const ForceGraph3D = dynamic(() => import("react-force-graph-3d"), {
   ssr: false,
   loading: () => (
@@ -84,7 +91,7 @@ export function GraphApp() {
   // ── Custom 3D node rendering ──
   const nodeThreeObject = useCallback(
     (node: any) => {
-      const THREE = require("three");
+      const THREE = getThree();
       const isTarget = node.isTarget;
       const isHov = hovered === node.id;
       const group = new THREE.Group();
@@ -168,7 +175,7 @@ export function GraphApp() {
   // ── Scene setup ──
   const handleEngineStop = useCallback(() => {
     if (!fgRef.current) return;
-    const THREE = require("three");
+    const THREE = getThree();
     const scene = fgRef.current.scene?.();
     if (!scene) return;
 
