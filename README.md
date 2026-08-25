@@ -136,9 +136,11 @@ After creation, Neo4j shows a popup with your credentials. **This is the only ti
 
 ```
 NEO4J_URI=neo4j+s://xxxxxxxx.databases.neo4j.io
-NEO4J_USERNAME=neo4j
+NEO4J_USERNAME=xxxxxxxx      ← the instance ID, NOT "neo4j"
 NEO4J_PASSWORD=<generated-password>
 ```
+
+> **Important:** AuraDB Free uses the **instance ID** (e.g. `a13dc14b`) as the username — not `neo4j`. Check the downloaded `.txt` file for the correct value.
 
 The URI scheme is `neo4j+s://` (TLS) — not `bolt://`. This is important.
 
@@ -227,33 +229,62 @@ cd flux-workspace && npm run dev
 
 Open `http://localhost:3000`. The terminal UI accepts these commands:
 
+### File commands
+
+| Command | Description |
+|---------|-------------|
+| `upload` / `load` | Open OS file picker — select a single `.java` or `.groovy` file |
+| `ingest` | Open directory picker — indexes **all** `.java` files into Neo4j for rich call-graph context |
+| `status` | Show loaded file and active graph stats |
+| `eject` | Unload the current file and clear the active graph |
+
+### Migration commands
+
+| Command | Description |
+|---------|-------------|
+| `migrate <method>` | Migrate a method from the loaded file |
+| `migrate <method> --csv <path>` | Use an OpenRewrite `CallGraph.csv` for high-accuracy AST |
+| `migrate <filepath> <method>` | Migrate by server-side path (local dev only) |
+
+### General
+
+| Command | Description |
+|---------|-------------|
+| `settings` | Set your own Groq API key and model (stored in browser localStorage) |
+| `clear` | Clear terminal output |
+| `help` | Show all commands |
+
+**Recommended workflow:**
+
 ```
-# Load any .java or .groovy file (opens your OS file picker)
-upload
+# 1. Index the whole codebase (builds Neo4j graph for rich context)
+flux in ~/sandbox ❯ ingest
+[directory picker — select your src/ folder]
+Indexing 47 files into Neo4j graph...
+[✓] Graph built: 44 files, 312 methods indexed
+    graph_id: graph-a1b2c3d4
 
-# Check what file is loaded
-status
-
-# Run migration on the loaded file
-migrate getGrandTotal
-migrate <methodName>
-
-# Unload the current file
-eject
-
-# Clear the terminal
-clear
-```
-
-**Full workflow:**
-```
+# 2. Load the specific file containing the method to migrate
 flux in ~/sandbox ❯ upload
-[file picker opens — select ShoppingCart.java]
-[✓] Loaded: ShoppingCart.java (89.3 KB)
+[file picker — select Login.java]
+[✓] Loaded: Login.java (12.4 KB)
 
-flux in ~/sandbox ❯ migrate getGrandTotal
-[pipeline starts streaming...]
+# 3. Migrate (method must exist in the loaded file)
+flux in ~/sandbox ❯ migrate authenticate
+[pipeline streams: NEO4J_HEALTH → AST_DISCOVERY → LOGIC_EXTRACTION → ...]
+SHADOW_VALIDATOR: PASS 2/2 tiers
+
+# 4. Optional: use your own Groq API key + model
+flux in ~/sandbox ❯ settings
+[modal opens — paste key, pick model]
+
+# 5. Next method
+flux in ~/sandbox ❯ eject
+flux in ~/sandbox ❯ upload
+flux in ~/sandbox ❯ migrate processRefund
 ```
+
+**Note:** `migrate` requires the method name to exist in the loaded file. If the method is not found, the pipeline returns an error immediately instead of hallucinating output.
 
 Or trigger a migration directly via curl:
 
@@ -327,7 +358,7 @@ FastAPI with SSE and LangGraph runs as a persistent process — not suitable for
 GROQ_API_KEY=gsk_...
 ALLOWED_ORIGINS=https://your-app.vercel.app
 NEO4J_URI=neo4j+s://xxxxxxxx.databases.neo4j.io
-NEO4J_USERNAME=neo4j
+NEO4J_USERNAME=xxxxxxxx        ← instance ID from the AuraDB credential file
 NEO4J_PASSWORD=your_aura_password
 ```
 
@@ -430,10 +461,19 @@ python flux-cli/flux.py plan --dir ofbiz-framework --output dashboard/data
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | `POST` | `/api/migrate/stream` | Run migration pipeline (SSE stream) |
+| `POST` | `/api/ingest/directory` | Pre-ingest a directory of Java files into Neo4j; returns `graph_id` |
 | `GET`  | `/api/health` | Liveness probe |
 | `GET`  | `/api/migrate/{id}/files` | List generated files for a completed migration |
 | `GET`  | `/api/migrate/{id}/code/function` | Download generated pure function `.py` |
 | `GET`  | `/api/migrate/{id}/code/service` | Download generated FastAPI service `.py` |
+
+**POST `/api/ingest/directory` body:**
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `files` | array | required | `[{name: "File.java", content: "<source>"}]` |
+| `framework` | string | `"ofbiz"` | Framework rules to apply during ingestion |
+| `graph_id` | string | `null` | Reuse an existing graph namespace instead of creating a new one |
 
 **POST `/api/migrate/stream` body:**
 
@@ -441,12 +481,15 @@ python flux-cli/flux.py plan --dir ofbiz-framework --output dashboard/data
 |-------|------|---------|-------------|
 | `file_path` | string | `""` | Java source path on the server (basename resolved automatically). Ignored if `file_content` is set |
 | `file_content` | string | `null` | Raw Java/Groovy source code sent directly. Takes priority over `file_path`. Use this from the browser or deployed frontend |
-| `target_method` | string | required | Method name to migrate |
+| `target_method` | string | required | Method name to migrate. Must exist in the file — returns error immediately if not found |
 | `source_lang` | string | `"java"` | Parser plugin (`java`, `groovy`) |
 | `source_framework` | string | `"ofbiz"` | Framework rules (`ofbiz`, `swing_java`, `spring_boot`) |
 | `neo4j_bypass` | bool | `false` | Skip Neo4j health gate; run code-only mode |
 | `call_graph_csv_path` | string | `null` | Path to OpenRewrite `CallGraph.csv` for high-accuracy AST |
 | `baseline_mode` | string | `"provisional"` | Validation oracle (`provisional`, `golden_file`, `approved`) |
+| `graph_id` | string | `null` | Pre-built directory graph ID (from `/api/ingest/directory`). Skips re-ingestion and queries the existing graph |
+| `groq_api_key` | string | `null` | User-supplied Groq API key. Overrides server `GROQ_API_KEY` for this request |
+| `llm_model` | string | `null` | Groq model ID to use (e.g. `llama-3.3-70b-versatile`). Defaults to server auto-detect |
 
 ---
 
