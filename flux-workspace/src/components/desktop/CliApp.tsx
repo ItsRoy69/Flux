@@ -309,20 +309,16 @@ export function CliApp() {
         let restOffset: number;
 
         if (!firstArg) {
-          // bare "migrate" — use loaded file + default method
-          if (uploadedFile) {
-            file = uploadedFile.name;
-            method = "getGrandTotal";
-            restOffset = offset;
-          } else {
-            responseNode = (
-              <div key="err" className="py-1 pl-2" style={{ color: C.red }}>
-                No file loaded. Run <span style={{ color: C.cyan }}>upload</span> first.
-              </div>
-            );
-            setHistory((h) => [...h, currentCmdNode, responseNode]);
-            return;
-          }
+          responseNode = (
+            <div key="err" className="py-1 pl-2" style={{ color: C.red }}>
+              Usage: <span style={{ color: C.cyan }}>migrate &lt;methodName&gt;</span>
+              {uploadedFile && (
+                <span style={{ color: C.dim }}>  — file loaded: {uploadedFile.name}</span>
+              )}
+            </div>
+          );
+          setHistory((h) => [...h, currentCmdNode, responseNode]);
+          return;
         } else if (!secondArg || secondArg.startsWith("--")) {
           // single token → it's the method; use loaded file
           if (uploadedFile) {

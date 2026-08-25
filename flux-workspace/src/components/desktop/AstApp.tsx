@@ -179,7 +179,7 @@ export function AstApp() {
           <div className="text-[10px] font-bold tracking-widest mb-4" style={{ color: T.dim }}>AST PIPELINE</div>
           <div className="space-y-4">
             <PipelineStep label="Source Parsed"   done={!!neo4jContext} />
-            <PipelineStep label="Graph Ingested"  done={!!neo4jContext} />
+            <PipelineStep label="Graph Ingested"  done={(neo4jContext?.nodes?.length ?? 0) > 0} />
             <PipelineStep label="Logic Extracted" done={!!discoveryData} />
             <PipelineStep label="Formula Derived" done={!!formulaIr} />
           </div>

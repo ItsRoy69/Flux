@@ -243,7 +243,6 @@ async def migrate_stream(request: MigrateRequest):
             try:
                 with open(resolved_path, "r", encoding="utf-8", errors="replace") as f:
                     full_java_code = f.read()
-                java_code = _extract_java_method(full_java_code, request.target_method)
             except Exception as e:
                 yield _sse_event("error", {
                     "migration_id": migration_id,
@@ -251,6 +250,22 @@ async def migrate_stream(request: MigrateRequest):
                     "timestamp": now,
                 })
                 return
+
+            # Validate method exists before handing to LLM
+            method_exists = re.search(
+                rf"(?:public|protected|private|static|final|\s)+[\w\<\>\[\]]+\s+{re.escape(request.target_method)}\s*\(",
+                full_java_code,
+            )
+            if not method_exists:
+                file_label = os.path.basename(resolved_path) if resolved_path else (request.file_path or "uploaded file")
+                yield _sse_event("error", {
+                    "migration_id": migration_id,
+                    "error": f"Method '{request.target_method}' not found in {file_label}. Check the method name and try again.",
+                    "timestamp": now,
+                })
+                return
+
+            java_code = _extract_java_method(full_java_code, request.target_method)
 
             # ── Detect Golden Fixtures ──
             baseline_mode = request.baseline_mode
