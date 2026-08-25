@@ -347,6 +347,8 @@ export function CliApp() {
               <span style={{ color: C.dim }}>Alias for upload</span>
               <span style={{ color: C.blue }}>ingest</span>
               <span style={{ color: C.dim }}>Pick a directory — indexes all .java files into Neo4j graph</span>
+              <span style={{ color: C.blue }}>methods</span>
+              <span style={{ color: C.dim }}>List all method names in the active graph</span>
               <span style={{ color: C.blue }}>status</span>
               <span style={{ color: C.dim }}>Show loaded file and active graph</span>
               <span style={{ color: C.blue }}>eject</span>
@@ -427,6 +429,63 @@ export function CliApp() {
         setHistory((h) => [...h, currentCmdNode]);
         return;
 
+      // ── methods ──
+      } else if (base === "methods") {
+        if (!ingestedGraph) {
+          responseNode = (
+            <div key="methods-err" className="py-1 pl-2" style={{ color: C.red }}>
+              No graph active. Run <span style={{ color: C.cyan }}>ingest</span> first.
+            </div>
+          );
+        } else {
+          const gid = ingestedGraph.graphId;
+          setHistory((h) => [
+            ...h,
+            currentCmdNode,
+            <div key="methods-loading" style={{ color: C.dim }}>
+              Fetching methods from {gid}...
+            </div>,
+          ]);
+          const apiBase = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:8000";
+          fetch(`${apiBase}/api/graph/${gid}/methods`)
+            .then((r) => {
+              if (!r.ok) throw new Error(`HTTP ${r.status}`);
+              return r.json();
+            })
+            .then((data: { graph_id: string; methods: string[]; count: number }) => {
+              setHistory((h) => [
+                ...h,
+                <div key="methods-list" className="py-1 pl-2">
+                  <div style={{ color: C.cyan }} className="mb-1">
+                    {data.count} method{data.count !== 1 ? "s" : ""} indexed in{" "}
+                    <span className="font-semibold">{data.graph_id}</span>:
+                  </div>
+                  <div
+                    className="grid gap-x-6 gap-y-0.5 text-[12px] pl-1"
+                    style={{ gridTemplateColumns: "repeat(auto-fill, minmax(160px, 1fr))" }}
+                  >
+                    {data.methods.map((m) => (
+                      <span key={m} style={{ color: C.green }}>· {m}</span>
+                    ))}
+                  </div>
+                  <div className="mt-2 text-[11px]" style={{ color: C.dim }}>
+                    Run <span style={{ color: C.cyan }}>upload</span> then{" "}
+                    <span style={{ color: C.cyan }}>migrate &lt;methodName&gt;</span>
+                  </div>
+                </div>,
+              ]);
+            })
+            .catch((e: Error) =>
+              setHistory((h) => [
+                ...h,
+                <div key="methods-fetcherr" style={{ color: C.red }}>
+                  Failed to fetch methods: {e?.message ?? String(e)}
+                </div>,
+              ])
+            );
+          return;
+        }
+
       // ── eject ──
       } else if (base === "eject") {
         const hadFile = !!uploadedFile;
@@ -471,7 +530,13 @@ export function CliApp() {
           } else {
             responseNode = (
               <div key="err" className="py-1 pl-2" style={{ color: C.red }}>
-                No file loaded. Run <span style={{ color: C.cyan }}>upload</span> first, then: migrate {firstArg}
+                No file loaded. Run <span style={{ color: C.cyan }}>upload</span> to load the .java file containing{" "}
+                <span style={{ color: C.cyan }}>{firstArg}</span>, then retry.
+                {ingestedGraph && (
+                  <div className="mt-0.5 text-[11px]" style={{ color: C.dim }}>
+                    Tip: run <span style={{ color: C.cyan }}>methods</span> to see all indexed method names.
+                  </div>
+                )}
               </div>
             );
             setHistory((h) => [...h, currentCmdNode, responseNode]);

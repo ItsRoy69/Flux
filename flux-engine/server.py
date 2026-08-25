@@ -214,6 +214,28 @@ async def health():
     return {"status": "ok"}
 
 
+# ── Graph Methods Endpoint ──
+@app.get("/api/graph/{graph_id}/methods")
+async def get_graph_methods(graph_id: str):
+    """Return all method names indexed under this graph_id, sorted alphabetically."""
+    from neo4j import GraphDatabase as _GDB
+    uri      = os.getenv("NEO4J_URI",      "bolt://localhost:7687")
+    user     = os.getenv("NEO4J_USERNAME", "neo4j")
+    password = os.environ.get("NEO4J_PASSWORD", "")
+    try:
+        driver = _GDB.driver(uri, auth=(user, password))
+        with driver.session() as session:
+            result = session.run(
+                "MATCH (s:Service {migration_id: $mid}) RETURN s.name AS name ORDER BY s.name",
+                mid=graph_id,
+            )
+            names = [r["name"] for r in result]
+        driver.close()
+        return {"graph_id": graph_id, "methods": names, "count": len(names)}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
 # ── Directory Ingest Endpoint ──
 @app.post("/api/ingest/directory")
 async def ingest_directory(request: IngestDirectoryRequest):
