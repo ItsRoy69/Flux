@@ -29,13 +29,10 @@ if engine_path not in sys.path:
 from dotenv import load_dotenv
 load_dotenv(os.path.join(os.path.dirname(__file__), '..', '.env'))
 
-_missing_vars = [v for v in ["GROQ_API_KEY"] if not os.environ.get(v)]
-if _missing_vars:
-    print(
-        f"WARNING: Missing environment variables: {', '.join(_missing_vars)}. "
-        "Requests without a user-supplied groq_api_key will fail.",
-        file=sys.stderr,
-    )
+print(
+    "Flux engine starting. Users must supply their own API key via the Flux CLI settings.",
+    file=sys.stderr,
+)
 
 from core.graph import flux_pipeline
 
@@ -119,7 +116,8 @@ class MigrateRequest(BaseModel):
     source_framework: str = "ofbiz"
     neo4j_bypass: bool = False
     call_graph_csv_path: str | None = None
-    groq_api_key: str | None = None   # user-supplied key; overrides server GROQ_API_KEY
+    groq_api_key: str | None = None   # user-supplied API key for the selected provider
+    llm_provider: str | None = None   # "groq" | "anthropic" | "openai" | "mistral" | "deepseek"
     llm_model: str | None = None      # user-selected model ID (e.g. "llama-3.3-70b-versatile")
     graph_id: str | None = None       # pre-built directory graph; skips re-ingestion when set
     target_lang: str = "python"        # output language: "python" | "go" | "typescript"
@@ -440,15 +438,14 @@ async def migrate_stream(request: MigrateRequest):
         temp_file_path: str | None = None
 
         try:
-            # ── Validate user-supplied API key format ──
-            if request.groq_api_key:
-                if not re.match(r'^gsk_[A-Za-z0-9]{20,}$', request.groq_api_key):
-                    yield _sse_event("error", {
-                        "migration_id": migration_id,
-                        "error": "Invalid Groq API key format. Keys must start with 'gsk_'.",
-                        "timestamp": now,
-                    })
-                    return
+            # ── Validate user-supplied API key is present ──
+            if not request.groq_api_key or not request.groq_api_key.strip():
+                yield _sse_event("error", {
+                    "migration_id": migration_id,
+                    "error": "No API key provided. Open settings in the Flux CLI and add your API key.",
+                    "timestamp": now,
+                })
+                return
 
             # ── Resolve file: uploaded content → graph lookup → file_path ──
             if request.file_content:
@@ -562,6 +559,7 @@ async def migrate_stream(request: MigrateRequest):
                 "neo4j_bypass": request.neo4j_bypass,
                 "call_graph_csv_path": request.call_graph_csv_path,
                 "groq_api_key": request.groq_api_key or None,
+                "llm_provider": request.llm_provider or "groq",
                 "llm_model": request.llm_model or None,
                 "graph_id": request.graph_id or None,
                 "target_lang": request.target_lang,

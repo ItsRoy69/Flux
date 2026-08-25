@@ -77,7 +77,8 @@ export interface MigrationOptions {
   callGraphCsvPath?: string;
   fileContent?: string;  // raw Java/Groovy source; if set, file_path is ignored by the server
   fileName?: string;     // display name shown in the terminal
-  groqApiKey?: string;   // user-supplied Groq API key (overrides server default)
+  groqApiKey?: string;   // user-supplied API key for the selected provider
+  llmProvider?: string;  // "groq" | "anthropic" | "openai" | "mistral" | "deepseek"
   llmModel?: string;     // user-selected model ID
   graphId?: string;      // pre-built directory graph_id; skips re-ingestion on server
   targetLang?: string;   // output language: "python" | "go" | "typescript"
@@ -169,6 +170,7 @@ export function MigrationProvider({ children }: { children: React.ReactNode }) {
               target_method: targetMethod,
               ...(options?.callGraphCsvPath ? { call_graph_csv_path: options.callGraphCsvPath } : {}),
               ...(options?.groqApiKey ? { groq_api_key: options.groqApiKey } : {}),
+              ...(options?.llmProvider ? { llm_provider: options.llmProvider } : {}),
               ...(options?.llmModel ? { llm_model: options.llmModel } : {}),
               ...(options?.graphId ? { graph_id: options.graphId } : {}),
               ...(options?.targetLang ? { target_lang: options.targetLang } : {}),

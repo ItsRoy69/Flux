@@ -39,12 +39,13 @@ export function FluxMenubar({ onZoomIn, onZoomOut, onZoomReset }: FluxMenubarPro
     return () => clearInterval(interval);
   }, []);
 
-  // Check API key from localStorage and Neo4j health
+  // Check API key + provider from localStorage and Neo4j health
   useEffect(() => {
     try {
       const key = localStorage.getItem('flux_groq_api_key') || '';
       setApiKeySet(key.trim().length > 0);
     } catch { setApiKeySet(false); }
+
 
     const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'https://flux-engine.onrender.com';
     fetch(`${API_BASE}/health`, { signal: AbortSignal.timeout(5000) })
@@ -64,6 +65,13 @@ export function FluxMenubar({ onZoomIn, onZoomOut, onZoomReset }: FluxMenubarPro
     window.addEventListener('flux:settings-saved', handler);
     return () => window.removeEventListener('flux:settings-saved', handler);
   }, []);
+
+  const getProviderLabel = () => {
+    try {
+      const p = localStorage.getItem('flux_llm_provider') || 'groq';
+      return p.charAt(0).toUpperCase() + p.slice(1);
+    } catch { return 'Groq'; }
+  };
 
   // Close on outside click
   useEffect(() => {
@@ -230,7 +238,7 @@ export function FluxMenubar({ onZoomIn, onZoomOut, onZoomReset }: FluxMenubarPro
           {/* API key status */}
           <div
             className="flex items-center gap-1.5 cursor-pointer"
-            title={apiKeySet ? 'Groq API key set' : 'No API key — type settings to add one'}
+            title={apiKeySet ? `${getProviderLabel()} API key set` : 'No API key — type settings to add one'}
             onClick={() => window.dispatchEvent(new CustomEvent('flux:open-settings'))}
           >
             <div className="w-1.5 h-1.5 rounded-full" style={{
@@ -238,7 +246,7 @@ export function FluxMenubar({ onZoomIn, onZoomOut, onZoomReset }: FluxMenubarPro
               boxShadow: apiKeySet ? '0 0 6px rgba(0,230,118,0.8)' : '0 0 6px rgba(240,192,96,0.6)',
             }} />
             <span className="font-medium text-[10px]" style={{ color: apiKeySet ? '#00E676' : '#f0c060' }}>
-              {apiKeySet ? 'API Key' : 'No Key'}
+              {apiKeySet ? getProviderLabel() : 'No Key'}
             </span>
           </div>
           <div className="text-[11px] font-medium text-white tracking-tight border-l border-white/10 pl-3">

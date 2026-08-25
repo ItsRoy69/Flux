@@ -71,13 +71,35 @@ def _get_llm():
 # Public alias — callers that do `from core.agents import get_llm` get the lazy singleton
 get_llm = _get_llm
 
-def _make_llm(api_key: str | None = None, model: str | None = None):
-    """Return per-request LLM when caller supplies an API key, else the server singleton."""
-    if api_key:
-        # Use discovered model as default so user-key requests match server quality
+_PROVIDERS = ("groq", "anthropic", "openai", "mistral", "deepseek")
+
+def _make_llm(api_key: str | None = None, model: str | None = None, provider: str | None = None):
+    """Return a per-request LLM for the given provider. Raises if no api_key supplied."""
+    if not api_key:
+        raise ValueError(
+            "No API key configured. Type 'settings' in the Flux CLI to set your provider and API key."
+        )
+    p = (provider or "groq").lower()
+    if p == "groq":
         default_model = _discovered_model or "llama-3.3-70b-versatile"
         return ChatGroq(model=model or default_model, temperature=0.1, api_key=api_key)
-    return _get_llm()
+    elif p == "anthropic":
+        from langchain_anthropic import ChatAnthropic
+        return ChatAnthropic(model=model or "claude-3-5-sonnet-20241022", temperature=0.1, api_key=api_key)
+    elif p == "openai":
+        return ChatOpenAI(model=model or "gpt-4o", temperature=0.1, api_key=api_key)
+    elif p == "mistral":
+        from langchain_mistralai import ChatMistralAI
+        return ChatMistralAI(model=model or "mistral-large-latest", temperature=0.1, api_key=api_key)
+    elif p == "deepseek":
+        return ChatOpenAI(
+            model=model or "deepseek-chat",
+            temperature=0.1,
+            api_key=api_key,
+            base_url="https://api.deepseek.com/v1",
+        )
+    else:
+        raise ValueError(f"Unknown provider '{p}'. Valid options: {', '.join(_PROVIDERS)}")
 
 
 # ==========================================
@@ -186,7 +208,7 @@ def discovery_node(state: FluxState) -> FluxState:
     3. Output ONLY the raw JSON object inside the markdown code block. Do not output any conversational text before or after it.
     """)
 
-    chain = prompt | _make_llm(state.get("groq_api_key"), state.get("llm_model"))
+    chain = prompt | _make_llm(state.get("groq_api_key"), state.get("llm_model"), state.get("llm_provider"))
 
     max_retries = 3
     parsed_json = None
@@ -439,7 +461,7 @@ def architecture_node(state: FluxState) -> FluxState:
     {lang_output}
     """)
     
-    chain = prompt | _make_llm(state.get("groq_api_key"), state.get("llm_model"))
+    chain = prompt | _make_llm(state.get("groq_api_key"), state.get("llm_model"), state.get("llm_provider"))
 
     # Sanitize logic_json: replace curly/smart quotes with straight equivalents
     # so the LLM doesn't copy them into Python string literals (invalid syntax)

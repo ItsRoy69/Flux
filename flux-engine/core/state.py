@@ -17,7 +17,8 @@ class FluxState(TypedDict):
     neo4j_bypass: NotRequired[bool]        # if True, skip Neo4j gate and run in code-only mode
     call_graph_csv_path: NotRequired[str]  # Optional path to OpenRewrite CallGraph.csv for fast-path ingestion
     output: NotRequired[str]               # Output directory for the migration
-    groq_api_key: NotRequired[str]         # User-supplied Groq API key (overrides server env var)
+    groq_api_key: NotRequired[str]         # User-supplied API key for the selected provider
+    llm_provider: NotRequired[str]         # "groq" | "anthropic" | "openai" | "mistral" | "deepseek"
     llm_model: NotRequired[str]            # User-selected model ID (e.g. "llama-3.3-70b-versatile")
     graph_id: NotRequired[str]             # Pre-built directory graph namespace; skips re-ingestion when set
     target_lang: NotRequired[str]          # Output language: "python" (default) | "go" | "typescript"

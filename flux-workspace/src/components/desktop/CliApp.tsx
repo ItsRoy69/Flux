@@ -120,7 +120,7 @@ function formatEvent(evt: MigrationEvent): { color: string; title: string; lines
     const raw = String((evt.data as any)?.error ?? "Unknown error");
     const friendly = raw
       .replace(/Neo4j is unreachable.*/, "Cannot reach Neo4j. Check your connection and restart the engine.")
-      .replace(/GROQ_API_KEY.*not set.*/, "No Groq API key found. Type settings to add your key.")
+      .replace(/No API key (configured|provided).*/, "No API key set. Type settings to configure your provider and key.")
       .replace(/Method '(.+)' not found in .+\. Run `methods`.*/, "Method '$1' not found. Type methods to see available methods.");
     return {
       color: C.red,
@@ -134,14 +134,55 @@ function formatEvent(evt: MigrationEvent): { color: string; title: string; lines
   return { color: C.dim, title: "RAW", lines: [`${JSON.stringify(evt.data).slice(0, 80)}`] };
 }
 
-const GROQ_MODELS = [
-  "llama-3.3-70b-versatile",
-  "llama-3.1-70b-versatile",
-  "meta-llama/llama-4-maverick-17b-128e-instruct",
-  "llama3-70b-8192",
-  "mixtral-8x7b-32768",
-  "llama-3.1-8b-instant",
-];
+const PROVIDER_MODELS: Record<string, string[]> = {
+  groq: [
+    "llama-3.3-70b-versatile",
+    "llama-3.1-70b-versatile",
+    "meta-llama/llama-4-maverick-17b-128e-instruct",
+    "llama3-70b-8192",
+    "mixtral-8x7b-32768",
+    "llama-3.1-8b-instant",
+  ],
+  anthropic: [
+    "claude-sonnet-4-5",
+    "claude-3-5-sonnet-20241022",
+    "claude-3-5-haiku-20241022",
+    "claude-3-opus-20240229",
+  ],
+  openai: [
+    "gpt-4o",
+    "gpt-4o-mini",
+    "gpt-4-turbo",
+    "gpt-3.5-turbo",
+  ],
+  mistral: [
+    "mistral-large-latest",
+    "mistral-medium",
+    "mistral-small",
+    "open-mixtral-8x22b",
+  ],
+  deepseek: [
+    "deepseek-chat",
+    "deepseek-coder",
+    "deepseek-reasoner",
+  ],
+};
+
+const PROVIDER_KEY_HINTS: Record<string, string> = {
+  groq: "gsk_...",
+  anthropic: "sk-ant-...",
+  openai: "sk-...",
+  mistral: "your Mistral API key",
+  deepseek: "sk-...",
+};
+
+const PROVIDER_KEY_URLS: Record<string, string> = {
+  groq: "console.groq.com",
+  anthropic: "console.anthropic.com",
+  openai: "platform.openai.com/api-keys",
+  mistral: "console.mistral.ai",
+  deepseek: "platform.deepseek.com",
+};
 
 interface MigrationRecord {
   id: string;
@@ -248,13 +289,15 @@ export function CliApp() {
             {prevMethod} → starting <span style={{ color: C.cyan }}>{next}</span>…
           </div>,
         ]);
-        const key   = llmKeyRef.current.trim() || undefined;
-        const model = llmModelRef.current.trim() || undefined;
-        const lang  = llmLangRef.current || "python";
-        const graph = graphRef.current;
+        const key      = llmKeyRef.current.trim() || undefined;
+        const model    = llmModelRef.current.trim() || undefined;
+        const lang     = llmLangRef.current || "python";
+        const provider = llmProviderRef.current || "groq";
+        const graph    = graphRef.current;
         startMigration("", next, {
           ...(key   ? { groqApiKey: key }   : {}),
           ...(model ? { llmModel: model }   : {}),
+          llmProvider: provider,
           ...(graph ? { graphId: graph.graphId } : {}),
           targetLang: lang,
         });
@@ -265,6 +308,7 @@ export function CliApp() {
   }, [state.status]);
 
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [llmProvider, setLlmProvider] = useState("groq");
   const [llmKey, setLlmKey] = useState("");
   const [llmModel, setLlmModel] = useState("");
   const [llmTargetLang, setLlmTargetLang] = useState("python");
@@ -272,6 +316,7 @@ export function CliApp() {
 
   useEffect(() => {
     try {
+      setLlmProvider(localStorage.getItem("flux_llm_provider") || "groq");
       setLlmKey(localStorage.getItem("flux_groq_api_key") || "");
       setLlmModel(localStorage.getItem("flux_llm_model") || "");
       setLlmTargetLang(localStorage.getItem("flux_target_lang") || "python");
@@ -280,6 +325,7 @@ export function CliApp() {
 
   const saveSettings = useCallback(() => {
     try {
+      localStorage.setItem("flux_llm_provider", llmProvider);
       if (llmKey.trim()) localStorage.setItem("flux_groq_api_key", llmKey.trim());
       else localStorage.removeItem("flux_groq_api_key");
       if (llmModel.trim()) localStorage.setItem("flux_llm_model", llmModel.trim());
@@ -293,21 +339,23 @@ export function CliApp() {
       <div key={`ss-${h.length}`} className="py-1 pl-2" style={{ color: C.green }}>
         Settings saved.{" "}
         {llmKey.trim()
-          ? <span style={{ color: C.dim }}>Using custom Groq key.</span>
-          : <span style={{ color: C.dim }}>Using server default key.</span>}
+          ? <span style={{ color: C.dim }}>Provider: {llmProvider}.</span>
+          : <span style={{ color: C.red }}>No API key set — add one in settings.</span>}
         {" "}<span style={{ color: C.dim }}>Target: {llmTargetLang}.</span>
       </div>,
     ]);
-  }, [llmKey, llmModel, llmTargetLang]);
+  }, [llmKey, llmModel, llmTargetLang, llmProvider]);
 
   const [ingestedGraph, setIngestedGraph] = useState<{ graphId: string; fileCount: number; methodCount: number } | null>(null);
   const [ingesting, setIngesting] = useState(false);
 
   // Refs so status effect always reads latest values without stale closures
+  const llmProviderRef = React.useRef(llmProvider);
   const llmKeyRef   = React.useRef(llmKey);
   const llmModelRef = React.useRef(llmModel);
   const llmLangRef  = React.useRef(llmTargetLang);
   const graphRef    = React.useRef(ingestedGraph);
+  llmProviderRef.current = llmProvider;
   llmKeyRef.current  = llmKey;
   llmModelRef.current = llmModel;
   llmLangRef.current  = llmTargetLang;
@@ -534,7 +582,7 @@ export function CliApp() {
               <span style={{ color: C.blue }}>fetch &lt;github-url&gt;</span>
               <span style={{ color: C.dim }}>Fetch a Java file from GitHub (blob or raw URL)</span>
               <span style={{ color: C.blue }}>settings</span>
-              <span style={{ color: C.dim }}>Set Groq API key, model, and target language</span>
+              <span style={{ color: C.dim }}>Set provider, API key, model, and target language</span>
               <span style={{ color: C.blue }}>history</span>
               <span style={{ color: C.dim }}>Show past migrations (persisted in browser)</span>
               <span style={{ color: C.blue }}>clear</span>
@@ -748,12 +796,14 @@ export function CliApp() {
               batchTotalRef.current = data.count;
               batchDoneRef.current  = 0;
               setBatchQueue(rest);
-              const activeKey = llmKeyRef.current.trim() || undefined;
-              const activeModel = llmModelRef.current.trim() || undefined;
-              const activeLang = llmLangRef.current || "python";
+              const activeKey      = llmKeyRef.current.trim() || undefined;
+              const activeModel    = llmModelRef.current.trim() || undefined;
+              const activeLang     = llmLangRef.current || "python";
+              const activeProvider = llmProviderRef.current || "groq";
               startMigration("", first, {
                 ...(activeKey ? { groqApiKey: activeKey } : {}),
                 ...(activeModel ? { llmModel: activeModel } : {}),
+                llmProvider: activeProvider,
                 graphId: gid,
                 targetLang: activeLang,
               });
@@ -817,9 +867,10 @@ export function CliApp() {
           }
         }
 
-        const activeKey = llmKey.trim() || undefined;
-        const activeModel = llmModel.trim() || undefined;
-        const activeLang = langOverride || llmTargetLang || "python";
+        const activeKey      = llmKey.trim() || undefined;
+        const activeModel    = llmModel.trim() || undefined;
+        const activeLang     = langOverride || llmTargetLang || "python";
+        const activeProvider = llmProvider || "groq";
         const opts = {
           ...(csvPath ? { callGraphCsvPath: csvPath } : {}),
           ...(uploadedFile && file === uploadedFile.name
@@ -827,6 +878,7 @@ export function CliApp() {
             : {}),
           ...(activeKey ? { groqApiKey: activeKey } : {}),
           ...(activeModel ? { llmModel: activeModel } : {}),
+          llmProvider: activeProvider,
           ...(ingestedGraph ? { graphId: ingestedGraph.graphId } : {}),
           targetLang: activeLang,
         };
@@ -980,7 +1032,7 @@ export function CliApp() {
               <div>
                 <div className="text-[13px] font-bold" style={{ color: C.cyan }}>LLM Settings</div>
                 <div className="text-[11px] mt-0.5" style={{ color: C.dim }}>
-                  Stored in browser only. Leave blank to use the server default.
+                  Stored in browser only. Your key is never sent to our servers.
                 </div>
               </div>
               <button
@@ -990,17 +1042,40 @@ export function CliApp() {
               >×</button>
             </div>
 
-            {/* Groq API Key */}
+            {/* Provider */}
             <div className="flex flex-col gap-1.5">
               <label className="text-[11px] font-bold tracking-widest" style={{ color: C.dim }}>
-                GROQ API KEY
+                PROVIDER
+              </label>
+              <div className="flex flex-wrap gap-2">
+                {(["groq", "anthropic", "openai", "mistral", "deepseek"] as const).map((p) => (
+                  <button
+                    key={p}
+                    onClick={() => { setLlmProvider(p); setLlmModel(""); }}
+                    className="px-3 py-1.5 rounded text-[12px] font-semibold capitalize"
+                    style={{
+                      background: llmProvider === p ? C.cyan : "#1a1a1a",
+                      border: `1px solid ${llmProvider === p ? C.cyan : "rgba(255,255,255,0.12)"}`,
+                      color: llmProvider === p ? "#000" : C.dim,
+                    }}
+                  >
+                    {p}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* API Key */}
+            <div className="flex flex-col gap-1.5">
+              <label className="text-[11px] font-bold tracking-widest" style={{ color: C.dim }}>
+                API KEY
               </label>
               <div className="flex gap-2">
                 <input
                   type={showKey ? "text" : "password"}
                   value={llmKey}
                   onChange={(e) => setLlmKey(e.target.value)}
-                  placeholder="gsk_..."
+                  placeholder={PROVIDER_KEY_HINTS[llmProvider] || "your API key"}
                   className="flex-1 px-3 py-2 rounded text-[12px] outline-none"
                   style={{
                     background: "#1a1a1a",
@@ -1021,7 +1096,7 @@ export function CliApp() {
               </div>
               <div className="text-[10px]" style={{ color: C.dim }}>
                 Get a key at{" "}
-                <span style={{ color: C.blue }}>console.groq.com</span>
+                <span style={{ color: C.blue }}>{PROVIDER_KEY_URLS[llmProvider] || "your provider's console"}</span>
               </div>
             </div>
 
@@ -1034,7 +1109,7 @@ export function CliApp() {
                 type="text"
                 value={llmModel}
                 onChange={(e) => setLlmModel(e.target.value)}
-                placeholder="auto-detect (server default)"
+                placeholder={`default (${(PROVIDER_MODELS[llmProvider] || [])[0] || "auto"})`}
                 list="flux-models"
                 className="px-3 py-2 rounded text-[12px] outline-none"
                 style={{
@@ -1046,10 +1121,10 @@ export function CliApp() {
                 autoComplete="off"
               />
               <datalist id="flux-models">
-                {GROQ_MODELS.map((m) => <option key={m} value={m} />)}
+                {(PROVIDER_MODELS[llmProvider] || []).map((m) => <option key={m} value={m} />)}
               </datalist>
               <div className="text-[10px] flex flex-wrap gap-2 mt-0.5">
-                {GROQ_MODELS.slice(0, 3).map((m) => (
+                {(PROVIDER_MODELS[llmProvider] || []).slice(0, 3).map((m) => (
                   <button
                     key={m}
                     onClick={() => setLlmModel(m)}
@@ -1090,9 +1165,13 @@ export function CliApp() {
             </div>
 
             {/* Active indicator */}
-            {llmKey.trim() && (
+            {llmKey.trim() ? (
               <div className="text-[11px] px-3 py-2 rounded" style={{ background: "#0a1f0a", border: "1px solid #00E676", color: "#00E676" }}>
-                Custom key active — migrations will use your Groq account
+                Key active — migrations will use your <span style={{ textTransform: "capitalize" }}>{llmProvider}</span> account
+              </div>
+            ) : (
+              <div className="text-[11px] px-3 py-2 rounded" style={{ background: "#1f0a0a", border: "1px solid #f85149", color: "#f85149" }}>
+                No API key — migrations will fail. Add your key above.
               </div>
             )}
 
@@ -1100,7 +1179,7 @@ export function CliApp() {
             <div className="flex gap-3 justify-end pt-1">
               {(llmKey || llmModel) && (
                 <button
-                  onClick={() => { setLlmKey(""); setLlmModel(""); }}
+                  onClick={() => { setLlmKey(""); setLlmModel(""); setLlmProvider("groq"); }}
                   className="px-4 py-2 rounded text-[12px]"
                   style={{ background: "transparent", border: "1px solid rgba(255,255,255,0.1)", color: C.dim }}
                 >
@@ -1157,7 +1236,7 @@ export function CliApp() {
             <div>
               <span style={{ color: C.yellow ?? "#f0c060" }}>Step 0 (first time):</span>{" "}
               <span style={{ color: C.cyan }}>settings</span>
-              <span style={{ color: "#555" }}> — set your Groq API key</span>
+              <span style={{ color: "#555" }}> — choose provider &amp; add your API key</span>
             </div>
             <div>
               <span style={{ color: C.dim }}>Step 1:</span>{" "}

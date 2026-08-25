@@ -31,7 +31,9 @@ jsonpointer
 langchain
 langchain-core
 langchain-google-genai
+langchain-anthropic
 langchain-groq
+langchain-mistralai
 langchain-openai
 langchain-protocol
 langgraph
