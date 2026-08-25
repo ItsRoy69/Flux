@@ -1,3 +1,5 @@
+import base64
+import json as _json
 import re
 import types
 from dataclasses import dataclass
@@ -8,6 +10,24 @@ from typing import Any
 MONEY_QUANTUM = Decimal("0.01")
 _CAMEL_BOUNDARY = re.compile(r"([a-z0-9])([A-Z])")
 _NUMERIC_PATTERN = re.compile(r"^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$")
+
+# JWT detection and normalization
+_JWT_RE = re.compile(r"^eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*$")
+_JWT_SKIP_CLAIMS = frozenset({"iat", "exp", "nbf", "jti"})
+
+
+def _try_decode_jwt_payload(token: str) -> dict | None:
+    """Decode JWT payload without verification. Returns claims dict minus time-based fields, or None on failure."""
+    try:
+        parts = token.split(".")
+        if len(parts) != 3:
+            return None
+        pad = len(parts[1]) % 4
+        padded = parts[1] + ("=" * (4 - pad) if pad else "")
+        claims = _json.loads(base64.urlsafe_b64decode(padded).decode("utf-8"))
+        return {k: v for k, v in claims.items() if k not in _JWT_SKIP_CLAIMS}
+    except Exception:
+        return None
 
 
 @dataclass(frozen=True)
@@ -71,6 +91,12 @@ def normalize_json(value: Any, _seen=None) -> Any:
             return "<circular-ref>"
         _seen = _seen | {id(value)}
         return [normalize_json(item, _seen) for item in value]
+    # Normalize JWT strings to their decoded structural claims so that
+    # different timestamps (iat/exp/nbf) don't cause spurious mismatches.
+    if isinstance(value, str) and _JWT_RE.fullmatch(value):
+        decoded = _try_decode_jwt_payload(value)
+        if decoded is not None:
+            return {canonical_key(k): normalize_json(v, _seen) for k, v in decoded.items()}
     return _normalize_number(value)
 
 

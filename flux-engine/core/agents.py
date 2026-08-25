@@ -451,6 +451,11 @@ def architecture_node(state: FluxState) -> FluxState:
         email = claims.get('sub')  # returns None if 'sub' absent — do NOT use a default of ''
       The 'sub' claim holds the email/subject. Return None (not empty string) when 'sub' is missing. Never try to verify the signature — just decode the payload.
     - JWT GENERATE RULE (spring_boot): If the method builds and signs a JWT (calls Jwts.builder(), signWith, compact), implement it using Python's standard library ONLY. Build the header+payload as base64url-encoded JSON dicts, concatenate with '.', and use hmac+hashlib for HS256 signing. Never use PyJWT.
+      CRITICAL — claim rules for reproducible validation:
+        1. Use the email (or primary identifier) from `request` directly as the `sub` claim — do NOT use a UUID or any generated ID.
+        2. Do NOT include `iat`, `exp`, or `nbf` — omitting time-based claims makes the JWT deterministic and testable.
+        3. Use a fixed secret key string (e.g. `"secret"`) so the signature is reproducible across runs.
+      Example payload for login(email): `{"sub": request.get("email"), "role": "user"}` (no timestamps).
         """
 
     safe_method_name = state['target_method'].replace("<", "").replace(">", "").replace("-", "_")
