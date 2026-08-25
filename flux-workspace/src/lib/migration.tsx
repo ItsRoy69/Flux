@@ -67,6 +67,7 @@ export interface MigrationState {
   parityReport: ParityReport | null;
   wrappedServiceSource: string | null;
   javaSource: string | null;
+  detectedFramework: string | null;
   error: string | null;
   currentNode: string | null;
   retryCount: number;
@@ -108,6 +109,7 @@ const INITIAL_STATE: MigrationState = {
   parityReport: null,
   wrappedServiceSource: null,
   javaSource: null,
+  detectedFramework: null,
   error: null,
   currentNode: null,
   retryCount: 0,
@@ -236,6 +238,7 @@ export function MigrationProvider({ children }: { children: React.ReactNode }) {
                     migrationId: payload.migration_id as string,
                     filePath: (payload.file_path as string) ?? null,
                     targetMethod: (payload.target_method as string) ?? null,
+                    detectedFramework: (payload.detected_framework as string) ?? null,
                     currentNode: "starting",
                   }));
                   addEvent("migration_started", undefined, payload);

@@ -145,6 +145,31 @@ export function CliApp() {
   const [uploadedFile, setUploadedFile] = useState<{ name: string; content: string } | null>(null);
   const [history, setHistory] = useState<React.ReactNode[]>([]);
 
+  const [batchQueue, setBatchQueue] = useState<string[]>([]);
+  const [batchTotal, setBatchTotal] = useState(0);
+
+  // Advance batch queue when a migration finishes
+  const prevStatusRef2 = React.useRef(state.status);
+  useEffect(() => {
+    const prev = prevStatusRef2.current;
+    prevStatusRef2.current = state.status;
+    if ((state.status === "completed" || state.status === "failed") && prev === "running") {
+      setBatchQueue((q) => {
+        if (!q.length) return q;
+        const [next, ...rest] = q;
+        const activeKey = llmKey.trim() || undefined;
+        const activeModel = llmModel.trim() || undefined;
+        startMigration("", next, {
+          ...(activeKey ? { groqApiKey: activeKey } : {}),
+          ...(activeModel ? { llmModel: activeModel } : {}),
+          ...(ingestedGraph ? { graphId: ingestedGraph.graphId } : {}),
+        });
+        return rest;
+      });
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state.status]);
+
   const [migrationLog, setMigrationLog] = useState<MigrationRecord[]>(() => {
     try {
       return JSON.parse(localStorage.getItem("flux_migration_history") || "[]");
@@ -400,7 +425,9 @@ export function CliApp() {
             <div className="mb-2" style={{ color: C.dim, fontSize: "11px" }}>MIGRATION COMMANDS</div>
             <div className="grid grid-cols-[220px_1fr] gap-x-4 gap-y-1 pl-2 mb-4">
               <span style={{ color: C.blue }}>migrate &lt;method&gt;</span>
-              <span style={{ color: C.dim }}>Migrate a method from the loaded file</span>
+              <span style={{ color: C.dim }}>Migrate a method (from file or active graph)</span>
+              <span style={{ color: C.blue }}>migrate all</span>
+              <span style={{ color: C.dim }}>Batch-migrate every method in the active graph</span>
               <span style={{ color: C.blue }}>migrate &lt;method&gt; --csv &lt;path&gt;</span>
               <span style={{ color: C.dim }}>Use OpenRewrite CallGraph.csv for high-accuracy AST</span>
               <span style={{ color: C.blue }}>migrate &lt;filepath&gt; &lt;method&gt;</span>
@@ -586,15 +613,61 @@ export function CliApp() {
         if (!firstArg) {
           responseNode = (
             <div key="err" className="py-1 pl-2" style={{ color: C.red }}>
-              Usage: <span style={{ color: C.cyan }}>migrate &lt;methodName&gt;</span>
-              {uploadedFile && (
-                <span style={{ color: C.dim }}>  — file loaded: {uploadedFile.name}</span>
-              )}
+              Usage: <span style={{ color: C.cyan }}>migrate &lt;methodName&gt;</span>{" "}
+              or <span style={{ color: C.cyan }}>migrate all</span> (runs every method in active graph)
             </div>
           );
           setHistory((h) => [...h, currentCmdNode, responseNode]);
           return;
-        } else if (!secondArg || secondArg.startsWith("--")) {
+        }
+
+        // ── migrate all ──
+        if (firstArg === "all") {
+          if (!ingestedGraph) {
+            responseNode = (
+              <div key="err" className="py-1 pl-2" style={{ color: C.red }}>
+                No graph active. Run <span style={{ color: C.cyan }}>ingest</span> first.
+              </div>
+            );
+            setHistory((h) => [...h, currentCmdNode, responseNode]);
+            return;
+          }
+          const gid = ingestedGraph.graphId;
+          const apiBase = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:8000";
+          setHistory((h) => [...h, currentCmdNode,
+            <div key="batch-start" style={{ color: C.dim }}>Fetching method list for batch run…</div>
+          ]);
+          fetch(`${apiBase}/api/graph/${gid}/methods`)
+            .then((r) => r.json())
+            .then((data: { methods: string[]; count: number }) => {
+              if (!data.methods.length) {
+                setHistory((h) => [...h, <div key="batch-empty" style={{ color: C.red }}>No methods in graph.</div>]);
+                return;
+              }
+              const [first, ...rest] = data.methods;
+              setBatchTotal(data.count);
+              setBatchQueue(rest);
+              const activeKey = llmKey.trim() || undefined;
+              const activeModel = llmModel.trim() || undefined;
+              startMigration("", first, {
+                ...(activeKey ? { groqApiKey: activeKey } : {}),
+                ...(activeModel ? { llmModel: activeModel } : {}),
+                graphId: gid,
+              });
+              setHistory((h) => [...h,
+                <div key="batch-go" style={{ color: C.cyan }}>
+                  Batch started: <span className="font-semibold">{data.count}</span> methods.
+                  Results appear in <span style={{ color: C.cyan }}>history</span> as each completes.
+                </div>
+              ]);
+            })
+            .catch((e: Error) => setHistory((h) => [...h,
+              <div key="batch-err" style={{ color: C.red }}>Batch failed: {e?.message}</div>
+            ]));
+          return;
+        }
+
+        if (!secondArg || secondArg.startsWith("--")) {
           // single token → it's the method; use loaded file or active graph
           if (uploadedFile) {
             file = uploadedFile.name;

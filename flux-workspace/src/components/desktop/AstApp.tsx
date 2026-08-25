@@ -153,9 +153,15 @@ function DynamicAstView({
 
 type AstTab = "ast" | "diff";
 
+const API_BASE = typeof window !== "undefined"
+  ? (process.env.NEXT_PUBLIC_API_BASE || "http://localhost:8000")
+  : "http://localhost:8000";
+
 export function AstApp() {
   const { state } = useMigration();
-  const { neo4jContext, discoveryData, filePath, targetMethod: stateMethod, javaSource, wrappedServiceSource } = state;
+  const { neo4jContext, discoveryData, filePath, targetMethod: stateMethod,
+          javaSource, wrappedServiceSource, parityReport, migrationId,
+          detectedFramework } = state;
   const [activeTab, setActiveTab] = useState<AstTab>("ast");
 
   const nodes = (neo4jContext?.nodes ?? []) as GraphNode[];
@@ -189,6 +195,37 @@ export function AstApp() {
             <PipelineStep label="Formula Derived" done={!!formulaIr} />
           </div>
         </div>
+
+        {/* Parity Report Section */}
+        {parityReport && (
+          <div className="p-4 shrink-0" style={{ borderBottom: `1px solid ${T.border}` }}>
+            <div className="flex items-center justify-between mb-3">
+              <span className="text-[10px] font-bold tracking-widest" style={{ color: T.dim }}>PARITY</span>
+              <span
+                className="text-[10px] font-bold px-2 py-0.5 rounded"
+                style={{
+                  background: parityReport.overall_passed ? T.green + "20" : T.red + "20",
+                  color: parityReport.overall_passed ? T.green : T.red,
+                }}
+              >
+                {parityReport.tiers_passed}/{parityReport.tiers_total} TIERS
+              </span>
+            </div>
+            <div className="space-y-1.5">
+              {(parityReport.tiers ?? []).map((tier, i) => (
+                <div key={i} className="flex items-center gap-2 text-[11px]">
+                  <span style={{ color: tier.passed ? T.green : T.red }}>{tier.passed ? "✓" : "✗"}</span>
+                  <span style={{ color: tier.passed ? T.dim : T.text }} className="font-mono">{tier.tier}</span>
+                  {!tier.passed && tier.feedback && (
+                    <span className="truncate text-[10px]" style={{ color: T.muted }} title={tier.feedback}>
+                      {tier.feedback.slice(0, 28)}…
+                    </span>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* Resolved Nodes Section */}
         <div className="flex-1 flex flex-col overflow-hidden">
@@ -236,6 +273,11 @@ export function AstApp() {
           <span className="text-[13px] font-medium" style={{ color: T.text }}>
             {filename ?? "awaiting source…"}
           </span>
+          {detectedFramework && (
+            <span className="text-[10px] font-mono px-1.5 py-0.5 rounded" style={{ background: T.hi2 + "20", color: T.hi2 }}>
+              {detectedFramework}
+            </span>
+          )}
 
           {/* Tab switcher */}
           <div className="ml-auto flex items-center gap-1">
@@ -304,6 +346,29 @@ export function AstApp() {
           </>
         ) : (
           /* ── DIFF VIEW ── */
+          <div className="flex-1 flex flex-col overflow-hidden">
+          {/* Download bar */}
+          {migrationId && (
+            <div className="shrink-0 flex items-center gap-3 px-4 py-2" style={{ borderBottom: `1px solid ${T.border}`, background: T.surface }}>
+              <span className="text-[10px]" style={{ color: T.muted }}>Download:</span>
+              <a
+                href={`${API_BASE}/api/migrate/${migrationId}/code/function`}
+                target="_blank" rel="noopener noreferrer"
+                className="text-[11px] px-2.5 py-1 rounded transition-colors hover:opacity-80"
+                style={{ background: T.hi1 + "20", color: T.hi1, border: `1px solid ${T.hi1}40` }}
+              >
+                function.py
+              </a>
+              <a
+                href={`${API_BASE}/api/migrate/${migrationId}/code/service`}
+                target="_blank" rel="noopener noreferrer"
+                className="text-[11px] px-2.5 py-1 rounded transition-colors hover:opacity-80"
+                style={{ background: T.hi2 + "20", color: T.hi2, border: `1px solid ${T.hi2}40` }}
+              >
+                service.py
+              </a>
+            </div>
+          )}
           <div className="flex-1 flex overflow-hidden">
             {/* Java source */}
             <div className="flex-1 flex flex-col min-w-0" style={{ borderRight: `1px solid ${T.border}` }}>
@@ -330,6 +395,7 @@ export function AstApp() {
                 {wrappedServiceSource ?? ""}
               </pre>
             </div>
+          </div>
           </div>
         )}
 

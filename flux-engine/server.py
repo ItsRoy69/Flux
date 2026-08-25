@@ -107,6 +107,17 @@ def _sse_event(event: str, data: dict) -> str:
     return f"event: {event}\ndata: {payload}\n\n"
 
 
+def _detect_framework(java_code: str) -> str:
+    """Infer source framework from import statements."""
+    if "org.apache.ofbiz" in java_code:
+        return "ofbiz"
+    if "org.springframework" in java_code:
+        return "spring_boot"
+    if "javax.swing" in java_code or "java.awt" in java_code:
+        return "swing_java"
+    return "ofbiz"  # default
+
+
 def _extract_java_method(java_code: str, method_name: str) -> str:
     """Extract a single method from a Java source file."""
     pattern = re.compile(
@@ -411,6 +422,11 @@ async def migrate_stream(request: MigrateRequest):
 
             java_code = _extract_java_method(full_java_code, request.target_method)
 
+            # ── Auto-detect framework from imports when caller uses default ──
+            source_framework = request.source_framework
+            if source_framework == "ofbiz":
+                source_framework = _detect_framework(full_java_code)
+
             # ── Detect Golden Fixtures ──
             baseline_mode = request.baseline_mode
             manifest_path = os.path.join(engine_path, "tests", "baselines", request.target_method, "_manifest.json")
@@ -424,7 +440,7 @@ async def migrate_stream(request: MigrateRequest):
                 "target_method": request.target_method,
                 "java_code": java_code,
                 "source_lang": request.source_lang,
-                "source_framework": request.source_framework,
+                "source_framework": source_framework,
                 "neo4j_bypass": request.neo4j_bypass,
                 "call_graph_csv_path": request.call_graph_csv_path,
                 "groq_api_key": request.groq_api_key or None,
@@ -449,6 +465,7 @@ async def migrate_stream(request: MigrateRequest):
                 "migration_id": migration_id,
                 "file_path": resolved_path,
                 "target_method": request.target_method,
+                "detected_framework": source_framework,
                 "timestamp": now,
             })
 
