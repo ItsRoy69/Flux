@@ -146,7 +146,6 @@ export function MigrationProvider({ children }: { children: React.ReactNode }) {
 
   const startMigration = useCallback(
     (filePath: string, targetMethod: string, options?: MigrationOptions) => {
-      // Reset state
       eventCounter.current = 0;
       setState({
         ...INITIAL_STATE,

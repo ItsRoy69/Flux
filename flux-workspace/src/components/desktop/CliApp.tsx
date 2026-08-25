@@ -210,7 +210,6 @@ export function CliApp() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state.status]);
 
-  // ── LLM settings (persisted in localStorage) ──
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [llmKey, setLlmKey] = useState("");
   const [llmModel, setLlmModel] = useState("");
@@ -246,7 +245,6 @@ export function CliApp() {
     ]);
   }, [llmKey, llmModel, llmTargetLang]);
 
-  // ── Directory ingest state ──
   const [ingestedGraph, setIngestedGraph] = useState<{ graphId: string; fileCount: number; methodCount: number } | null>(null);
   const [ingesting, setIngesting] = useState(false);
 

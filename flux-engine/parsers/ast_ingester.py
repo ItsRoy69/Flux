@@ -67,7 +67,6 @@ def process_java_file_to_neo4j(file_path, framework, target_method, migration_id
     except FileNotFoundError:
         raise FileNotFoundError(f"[!] Java file not found: {file_path}")
         
-    # 1. Parse the AST
     try:
         tree = javalang.parse.parse(java_code)
     except (javalang.parser.JavaSyntaxError, javalang.tokenizer.LexerError, Exception) as e:
@@ -78,7 +77,6 @@ def process_java_file_to_neo4j(file_path, framework, target_method, migration_id
         logging.warning(f"[!] Parsed tree is None for file {file_path}, skipping.")
         return
 
-    # 2. Connect to Neo4j
     uri = os.getenv("NEO4J_URI", "bolt://localhost:7687")
     user = os.getenv("NEO4J_USERNAME", "neo4j")
     password = os.environ.get("NEO4J_PASSWORD", "")
@@ -87,13 +85,11 @@ def process_java_file_to_neo4j(file_path, framework, target_method, migration_id
     
     print(f"[*] Hunting for target method: {target_method}")
     
-    # 3. Traverse the AST and map to JSON rules
     for path, node in tree.filter(javalang.tree.MethodDeclaration):
         if node.name == target_method:
             print(f"[+] Found method: {target_method}. Analyzing dependencies...")
             ingester.ensure_method_node(target_method, migration_id)
 
-            # Hunt for database interactions (Method Invocations)
             for _, invoc in node.filter(javalang.tree.MethodInvocation):
                 
                 # Check for local method calls

@@ -22,8 +22,6 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse, FileResponse
 from pydantic import BaseModel
 
-# ── Path setup ──
-# Ensure flux-engine modules are importable
 engine_path = os.path.abspath(os.path.join(os.path.dirname(__file__)))
 if engine_path not in sys.path:
     sys.path.insert(0, engine_path)
@@ -37,7 +35,6 @@ if _missing_vars:
     print(f"ERROR: Missing required environment variables: {', '.join(_missing_vars)}", file=sys.stderr)
     sys.exit(1)
 
-# Import the REAL compiled LangGraph pipeline
 from core.graph import flux_pipeline
 
 # ── In-memory file registry (migration_id → {function: path, service: path}) ──
@@ -68,7 +65,6 @@ def _save_generated_files(migration_id: str, state_update: dict, target_method: 
         _generated_files[migration_id] = saved
 
 
-# ── FastAPI App ──
 app = FastAPI(title="Flux Pipeline Server", version="1.0.0")
 
 app.add_middleware(
@@ -80,7 +76,6 @@ app.add_middleware(
 )
 
 
-# ── Request Schema ──
 class IngestDirectoryRequest(BaseModel):
     files: list[dict]           # [{name: str, content: str}]
     framework: str = "ofbiz"
@@ -102,7 +97,6 @@ class MigrateRequest(BaseModel):
     target_lang: str = "python"        # output language: "python" | "go" | "typescript"
 
 
-# ── Helpers ──
 def _sse_event(event: str, data: dict) -> str:
     """Format a single SSE event string."""
     payload = json.dumps(data, default=str)
@@ -221,13 +215,11 @@ def _safe_state_snapshot(state_update: dict) -> dict:
     return safe
 
 
-# ── Health Endpoint ──
 @app.get("/api/health")
 async def health():
     return {"status": "ok"}
 
 
-# ── Graph Methods Endpoint ──
 @app.get("/api/graph/{graph_id}/methods")
 async def get_graph_methods(graph_id: str):
     """Return all method names indexed under this graph_id, sorted alphabetically."""
@@ -249,7 +241,6 @@ async def get_graph_methods(graph_id: str):
         raise HTTPException(status_code=500, detail=str(e))
 
 
-# ── Bundle / Zip Export Endpoint ──
 @app.get("/api/migrate/bundle")
 async def bundle_migrations(ids: str):
     """
@@ -281,7 +272,6 @@ async def bundle_migrations(ids: str):
     )
 
 
-# ── Directory Ingest Endpoint ──
 @app.post("/api/ingest/directory")
 async def ingest_directory(request: IngestDirectoryRequest):
     """
@@ -373,7 +363,6 @@ async def ingest_directory(request: IngestDirectoryRequest):
     }
 
 
-# ── Migration Stream Endpoint ──
 @app.post("/api/migrate/stream")
 async def migrate_stream(request: MigrateRequest):
     """
@@ -633,7 +622,6 @@ async def migrate_stream(request: MigrateRequest):
                 })
                 return
 
-            # ── Emit final done event ──
             yield _sse_event("stream_end", {
                 "migration_id": migration_id,
                 "timestamp": datetime.now(timezone.utc).isoformat(),
