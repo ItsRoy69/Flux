@@ -136,11 +136,15 @@ function formatEvent(evt: MigrationEvent): { color: string; title: string; lines
 
 const PROVIDER_MODELS: Record<string, string[]> = {
   groq: [
-    "llama-3.3-70b-versatile",
-    "llama-3.1-70b-versatile",
+    "openai/gpt-oss-120b",
+    "qwen/qwen3.6-27b",
+    "groq/compound",
     "meta-llama/llama-4-maverick-17b-128e-instruct",
+    "meta-llama/llama-4-scout-17b-16e-instruct",
+    "openai/gpt-oss-20b",
+    "groq/compound-mini",
+    "llama-3.3-70b-versatile",
     "llama3-70b-8192",
-    "mixtral-8x7b-32768",
     "llama-3.1-8b-instant",
   ],
   anthropic: [

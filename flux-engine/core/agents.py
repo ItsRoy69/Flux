@@ -14,8 +14,17 @@ from langchain_openai import ChatOpenAI
 
 
 _GROQ_PREFERRED = [
+    # Llama 4 series
     "meta-llama/llama-4-maverick-17b-128e-instruct",
     "meta-llama/llama-4-scout-17b-16e-instruct",
+    # OSS large models served via Groq
+    "openai/gpt-oss-120b",
+    "qwen/qwen3.6-27b",
+    # Groq compound models
+    "groq/compound",
+    "openai/gpt-oss-20b",
+    "groq/compound-mini",
+    # Llama 3.x (still available on some plans)
     "llama-3.3-70b-versatile",
     "llama3-70b-8192",
     "mixtral-8x7b-32768",
