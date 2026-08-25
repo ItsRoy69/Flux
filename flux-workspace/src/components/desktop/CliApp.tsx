@@ -357,12 +357,17 @@ export function CliApp() {
         if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
         const result = await resp.json();
         setIngestedGraph({ graphId: result.graph_id, fileCount: result.files_ingested, methodCount: result.methods_indexed });
+        const skipped = result.files_skipped ?? 0;
         setHistory((h) => [...h,
           <div key={`dir-ok-${h.length}`} style={{ color: C.green }}>
-            [✓] Graph built: <span className="font-semibold">{result.files_ingested}</span> files,{" "}
-            <span className="font-semibold">{result.methods_indexed}</span> methods indexed
+            [✓] Graph built: <span className="font-semibold">{result.files_ingested}</span> file{result.files_ingested !== 1 ? "s" : ""},{" "}
+            <span className="font-semibold">{result.methods_indexed}</span> migratable method{result.methods_indexed !== 1 ? "s" : ""} indexed
+            {skipped > 0 && (
+              <span style={{ color: C.dim }}> ({skipped} file{skipped !== 1 ? "s" : ""} had only void/entry-point methods — skipped)</span>
+            )}
             <div style={{ color: C.dim }} className="text-[11px] mt-0.5">
-              graph_id: {result.graph_id} — now run: migrate &lt;methodName&gt;
+              graph_id: {result.graph_id} — run: <span style={{ color: C.cyan }}>methods</span> to list, then{" "}
+              <span style={{ color: C.cyan }}>migrate &lt;methodName&gt;</span>
             </div>
           </div>
         ]);
@@ -571,7 +576,9 @@ export function CliApp() {
                     ))}
                   </div>
                   <div className="mt-2 text-[11px]" style={{ color: C.dim }}>
-                    Run <span style={{ color: C.cyan }}>migrate &lt;methodName&gt;</span> directly — no upload needed.
+                    These are migratable (non-void) methods. Run{" "}
+                    <span style={{ color: C.cyan }}>migrate &lt;methodName&gt;</span> or{" "}
+                    <span style={{ color: C.cyan }}>migrate all</span>.
                   </div>
                 </div>,
               ]);
