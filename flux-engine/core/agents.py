@@ -355,6 +355,20 @@ def architecture_node(state: FluxState) -> FluxState:
     - SCOPED SIDE-EFFECTS RULE (swing_java): If the business logic explicitly describes executing a database query where the query *is* the core business decision (e.g., authentication, balance checks), you are PERMITTED to `import sqlite3` and execute the query directly inside the function against `bankmanagementsystem.db`. For other methods where data is just fetched and then calculated, keep the function pure.
     - SQL INJECTION GUARDRAIL (NON-NEGOTIABLE): If you write database access code, you MUST rewrite any legacy string-concatenation SQL (e.g. `cardno = '"+cardno+"'`) into parameterized queries (e.g. `cursor.execute("SELECT ... WHERE cardno = ?", (cardno,))`) to prevent SQL injection vulnerabilities.
         """
+    elif source_framework == "spring_boot" and target_lang == "python":
+        framework_specific_rules = """
+    - JWT DECODE RULE (spring_boot): If the method extracts claims from a JWT token (e.g. calls parseSignedClaims, parseClaimsJws, getSubject, getPayload), implement it using Python's standard library ONLY — do NOT use PyJWT or any external package. Decode the payload section like this:
+        import base64, json
+        parts = token.split('.')
+        payload_b64 = parts[1]
+        padding = 4 - len(payload_b64) % 4
+        if padding != 4:
+            payload_b64 += '=' * padding
+        claims = json.loads(base64.urlsafe_b64decode(payload_b64).decode('utf-8'))
+        email = claims.get('sub', '')
+      The 'sub' claim holds the email/subject. Never try to verify the signature — just decode the payload.
+    - JWT GENERATE RULE (spring_boot): If the method builds and signs a JWT (calls Jwts.builder(), signWith, compact), implement it using Python's standard library ONLY. Build the header+payload as base64url-encoded JSON dicts, concatenate with '.', and use hmac+hashlib for HS256 signing. Never use PyJWT.
+        """
 
     safe_method_name = state['target_method'].replace("<", "").replace(">", "").replace("-", "_")
 
