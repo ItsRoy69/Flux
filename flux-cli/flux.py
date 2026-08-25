@@ -419,6 +419,8 @@ def migrate(args):
         info_table.add_row("Legacy File", f"[yellow]{args.file}[/yellow]")
         info_table.add_row("Output Dir", f"[yellow]{args.output}[/yellow]")
         info_table.add_row("Baseline Mode", f"[magenta]{args.baseline_mode}[/magenta]")
+        if getattr(args, "neo4j_bypass", False):
+            info_table.add_row("Neo4j Mode", "[yellow]BYPASS (code-only)[/yellow]")
         console.print(Panel(info_table, title="[bold]Migration Config[/bold]", border_style="cyan"))
     else:
         print(f"\n🚀 Migrating: {args.target}  |  Baseline: {args.baseline_mode}")
@@ -445,6 +447,8 @@ def migrate(args):
         "file_path":             args.file,
         "target_method":         args.target,
         "source_lang":           args.source_lang,
+        "source_framework":      getattr(args, "source_framework", "ofbiz"),
+        "neo4j_bypass":          getattr(args, "neo4j_bypass", False),
         "target_framework":      args.target_framework,
         "java_code":             java_code,
         "test_payload":          {},
@@ -882,7 +886,9 @@ Examples:
     migrate_parser.add_argument("--file", required=True, help="Path to the legacy Java source file")
     migrate_parser.add_argument("--target", required=True, help="Name of the method to migrate")
     migrate_parser.add_argument("--source-lang", default="java", help="Source language parser plugin (default: java)")
+    migrate_parser.add_argument("--source-framework", default="ofbiz", help="Framework rules to use: ofbiz, swing_java, spring_boot, java_ee (default: ofbiz)")
     migrate_parser.add_argument("--target-framework", default="fastapi", help="Target framework generator plugin (default: fastapi)")
+    migrate_parser.add_argument("--neo4j-bypass", action="store_true", help="Skip Neo4j health gate and run in code-only mode (useful when Neo4j is unavailable)")
     migrate_parser.add_argument("--output", default="./modern-invoices", help="Output directory")
     migrate_parser.add_argument(
         "--baseline-mode",

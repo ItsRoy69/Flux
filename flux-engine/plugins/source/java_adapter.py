@@ -61,8 +61,36 @@ class JavaSourceAdapter:
         # ----------------------------------------------------------------
         print(f"[*] javalang fallback: parsing {os.path.basename(file_path)} with framework='{source_framework}'...")
         from parsers.ast_ingester import process_java_file_to_neo4j
-        process_java_file_to_neo4j(file_path, source_framework, target_method, migration_id)
-        return self._query_neo4j(migration_id, target_method, use_fqn=False)
+        _degraded_reason = None
+        try:
+            process_java_file_to_neo4j(file_path, source_framework, target_method, migration_id)
+        except RuntimeError as parse_err:
+            # Java 9+ syntax (var, records, sealed, text blocks) or other parse failure
+            _degraded_reason = f"javalang parse failed — Java 9+ syntax may not be supported. Detail: {parse_err}"
+            print(f"[!] {_degraded_reason}")
+        except Exception as neo_write_err:
+            _degraded_reason = f"Neo4j write failed during ingestion: {neo_write_err}"
+            print(f"[!] {_degraded_reason}")
+
+        if _degraded_reason:
+            print("[!] Continuing in code-only mode — LLM will rely on raw source without graph context.")
+            return {
+                "migration_id": migration_id,
+                "nodes": [],
+                "edges": [],
+                "graph_context": f"degraded ({_degraded_reason})",
+            }
+
+        try:
+            return self._query_neo4j(migration_id, target_method, use_fqn=False)
+        except Exception as neo_query_err:
+            print(f"[!] Neo4j query failed ({neo_query_err}). Continuing in code-only mode.")
+            return {
+                "migration_id": migration_id,
+                "nodes": [],
+                "edges": [],
+                "graph_context": f"degraded (Neo4j query failed: {neo_query_err})",
+            }
 
     # ------------------------------------------------------------------
     # PRIVATE: OpenRewrite CSV ingestion

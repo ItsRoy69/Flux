@@ -57,6 +57,9 @@ class MigrateRequest(BaseModel):
     file_path: str
     target_method: str
     baseline_mode: str = "provisional"
+    source_lang: str = "java"
+    source_framework: str = "ofbiz"
+    neo4j_bypass: bool = False
 
 
 # ── Helpers ──
@@ -84,20 +87,29 @@ def _extract_java_method(java_code: str, method_name: str) -> str:
     end_idx = -1
     in_string = False
     in_line_comment = False
+    in_block_comment = False
     i = brace_start
     while i < len(java_code):
         ch = java_code[i]
         if in_line_comment:
             if ch == "\n":
                 in_line_comment = False
+        elif in_block_comment:
+            if ch == "*" and i + 1 < len(java_code) and java_code[i + 1] == "/":
+                in_block_comment = False
+                i += 1  # skip the closing "/"
         elif in_string:
             if ch == "\\":
                 i += 1  # skip escaped char
             elif ch == '"':
                 in_string = False
         else:
-            if ch == "/" and i + 1 < len(java_code) and java_code[i + 1] == "/":
-                in_line_comment = True
+            if ch == "/" and i + 1 < len(java_code):
+                if java_code[i + 1] == "/":
+                    in_line_comment = True
+                elif java_code[i + 1] == "*":
+                    in_block_comment = True
+                    i += 1  # skip the opening "*"
             elif ch == '"':
                 in_string = True
             elif ch == "{":
@@ -211,6 +223,9 @@ async def migrate_stream(request: MigrateRequest):
             "file_path": resolved_path,
             "target_method": request.target_method,
             "java_code": java_code,
+            "source_lang": request.source_lang,
+            "source_framework": request.source_framework,
+            "neo4j_bypass": request.neo4j_bypass,
             "test_payload": {},
             "expected_legacy_output": {},
             "formula_ir": None,

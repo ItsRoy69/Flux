@@ -13,7 +13,8 @@ class FluxState(TypedDict):
     target_framework: str
     neo4j_context: NotRequired[Dict[str, Any]]
     graph_context: NotRequired[str]
-    neo4j_status: NotRequired[str]         # "connected" | "unreachable" — set by health gate
+    neo4j_status: NotRequired[str]         # "connected" | "unreachable" | "bypassed" — set by health gate
+    neo4j_bypass: NotRequired[bool]        # if True, skip Neo4j gate and run in code-only mode
     call_graph_csv_path: NotRequired[str]  # Optional path to OpenRewrite CallGraph.csv for fast-path ingestion
     output: NotRequired[str]               # Output directory for the migration
     migrated_dependencies: NotRequired[Dict[str, Dict[str, Any]]] # Contract dictionary for injected context

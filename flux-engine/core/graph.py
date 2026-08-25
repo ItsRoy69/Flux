@@ -25,12 +25,16 @@ SUPPORTED_SOURCE_LANGS = {
 # ==========================================
 def neo4j_health_check_node(state: FluxState) -> FluxState:
     """
-    Pings Neo4j before any analysis begins. If the DB is unreachable,
-    the pipeline short-circuits immediately with a clear diagnostic.
-    This prevents silent degradation where missing graph context
-    causes the LLM to hallucinate dependencies.
+    Pings Neo4j before any analysis begins.
+
+    When neo4j_bypass=True in the state, skips the connection check entirely
+    and marks status as "bypassed" so the pipeline continues in code-only mode.
     """
     print("\n[Node] Neo4j Health Check: Pinging database...")
+
+    if state.get("neo4j_bypass", False):
+        print("[*] Neo4j bypass mode enabled — skipping health check. Pipeline will run in code-only mode.")
+        return {"neo4j_status": "bypassed"}
 
     uri      = os.getenv("NEO4J_URI",      "bolt://localhost:7687")
     user     = os.getenv("NEO4J_USER",     "neo4j")
@@ -51,7 +55,8 @@ def neo4j_health_check_node(state: FluxState) -> FluxState:
             "validation_passed": False,
             "validation_feedback": (
                 f"Neo4j is unreachable at {uri}. "
-                "Start the database before running a migration. "
+                "Start the database before running a migration, "
+                "or set neo4j_bypass=True to run in code-only mode. "
                 f"Details: {e}"
             ),
             "neo4j_context": None,
@@ -116,9 +121,10 @@ def ast_context_node(state: FluxState) -> FluxState:
 # ROUTING LOGIC
 # ==========================================
 def route_after_health_check(state: FluxState) -> str:
-    """Short-circuit if Neo4j is unreachable."""
+    """Short-circuit only on hard unreachable; bypass routes onward."""
     if state.get("neo4j_status") == "unreachable":
         return END
+    # "connected" and "bypassed" both proceed to ast_context_node
     return "ast_context_node"
 
 

@@ -1,4 +1,5 @@
 import os
+import re
 import json
 import logging
 import javalang
@@ -98,7 +99,7 @@ def process_java_file_to_neo4j(file_path, framework, target_method, migration_id
 
                 # Check against dynamic READ patterns from our JSON
                 for pattern in rules.get("database", {}).get("read_patterns", []):
-                    
+
                     # e.g., Matching Apache OFBiz EntityQuery.from("OrderItem")
                     if pattern["type"] == "method_chain":
                         if invoc.qualifier == pattern["qualifier"] and invoc.member in pattern["methods"]:
@@ -109,11 +110,29 @@ def process_java_file_to_neo4j(file_path, framework, target_method, migration_id
                                     table_name = lit_val.strip('"')
                                     print(f"    -> [MAPPED READ] Table: {table_name}")
                                     ingester.create_interaction(target_method, table_name, "READ", migration_id)
-                                
-                    # e.g., Matching Spring Boot @Query annotations
+
+                    # Spring Data derived queries: findBy*, getBy*, queryBy*, readBy*
+                    elif pattern["type"] == "method_name_regex":
+                        regex = pattern.get("pattern", "")
+                        if regex and re.search(regex, invoc.member):
+                            qualifier = invoc.qualifier or "unknown"
+                            ref = f"{qualifier}.{invoc.member}"
+                            print(f"    -> [MAPPED READ] Spring Data query: {ref}")
+                            ingester.create_interaction(target_method, ref, "READ", migration_id)
+
+                    # Annotation-based patterns (@Query on repository methods): infer from qualifier name
                     elif pattern["type"] == "annotation":
-                        # Logic to check method annotations would go here for Spring Boot
-                        pass
+                        ann_value = pattern.get("value", "").lstrip("@")
+                        # When qualifier looks like a repository (ends in Repository/Dao), treat as data access
+                        qualifier = invoc.qualifier or ""
+                        if ann_value and qualifier and (
+                            qualifier.lower().endswith("repository")
+                            or qualifier.lower().endswith("dao")
+                            or qualifier.lower().endswith("mapper")
+                        ):
+                            ref = f"{qualifier}.{invoc.member}"
+                            print(f"    -> [MAPPED READ] Repository call (inferred @{ann_value}): {ref}")
+                            ingester.create_interaction(target_method, ref, "READ", migration_id)
                 
                 # Check against dynamic WRITE patterns from our JSON
                 for pattern in rules.get("database", {}).get("write_patterns", []):
@@ -126,6 +145,19 @@ def process_java_file_to_neo4j(file_path, framework, target_method, migration_id
                                     table_name = lit_val.strip('"')
                                     print(f"    -> [MAPPED WRITE] Table: {table_name}")
                                     ingester.create_interaction(target_method, table_name, "WRITE", migration_id)
+
+    # Detect @Autowired / @Inject service dependencies at class level
+    for _, class_decl in tree.filter(javalang.tree.ClassDeclaration):
+        for field in (class_decl.fields or []):
+            field_ann_names = [a.name for a in (field.annotations or [])]
+            for pattern in rules.get("services", {}).get("trigger_patterns", []):
+                if pattern["type"] == "annotation":
+                    ann_name = pattern.get("value", "").lstrip("@")
+                    if ann_name and ann_name in field_ann_names:
+                        for declarator in (field.declarators or []):
+                            dep_name = declarator.name
+                            print(f"    -> [MAPPED SERVICE] @{ann_name} dependency: {dep_name}")
+                            ingester.create_method_call(target_method, dep_name, migration_id)
 
     ingester.close()
 
