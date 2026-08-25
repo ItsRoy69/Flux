@@ -72,6 +72,9 @@ def _get_llm():
                     _llm_instance = primary
     return _llm_instance
 
+# Public alias — callers that do `from core.agents import get_llm` get the lazy singleton
+get_llm = _get_llm
+
 
 # ==========================================
 # HELPER: MARKDOWN EXTRACTOR

@@ -71,9 +71,13 @@ export interface MigrationState {
   retryCount: number;
 }
 
+export interface MigrationOptions {
+  callGraphCsvPath?: string;
+}
+
 interface MigrationContextValue {
   state: MigrationState;
-  startMigration: (filePath: string, targetMethod: string) => void;
+  startMigration: (filePath: string, targetMethod: string, options?: MigrationOptions) => void;
 }
 
 const MigrationContext = createContext<MigrationContextValue | null>(null);
@@ -131,7 +135,7 @@ export function MigrationProvider({ children }: { children: React.ReactNode }) {
   );
 
   const startMigration = useCallback(
-    (filePath: string, targetMethod: string) => {
+    (filePath: string, targetMethod: string, options?: MigrationOptions) => {
       // Reset state
       eventCounter.current = 0;
       setState({
@@ -151,6 +155,9 @@ export function MigrationProvider({ children }: { children: React.ReactNode }) {
             body: JSON.stringify({
               file_path: filePath,
               target_method: targetMethod,
+              ...(options?.callGraphCsvPath
+                ? { call_graph_csv_path: options.callGraphCsvPath }
+                : {}),
             }),
             signal: controller.signal,
           });

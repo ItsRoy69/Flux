@@ -421,6 +421,8 @@ def migrate(args):
         info_table.add_row("Baseline Mode", f"[magenta]{args.baseline_mode}[/magenta]")
         if getattr(args, "neo4j_bypass", False):
             info_table.add_row("Neo4j Mode", "[yellow]BYPASS (code-only)[/yellow]")
+        if getattr(args, "call_graph_csv", None):
+            info_table.add_row("CallGraph CSV", f"[cyan]{args.call_graph_csv}[/cyan]")
         console.print(Panel(info_table, title="[bold]Migration Config[/bold]", border_style="cyan"))
     else:
         print(f"\n🚀 Migrating: {args.target}  |  Baseline: {args.baseline_mode}")
@@ -449,6 +451,7 @@ def migrate(args):
         "source_lang":           args.source_lang,
         "source_framework":      getattr(args, "source_framework", "ofbiz"),
         "neo4j_bypass":          getattr(args, "neo4j_bypass", False),
+        "call_graph_csv_path":   getattr(args, "call_graph_csv", None),
         "target_framework":      args.target_framework,
         "java_code":             java_code,
         "test_payload":          {},
@@ -657,15 +660,15 @@ def plan(args):
 
     _print(f"[cyan][*] Discovered [bold]{len(java_files)}[/bold] Java files. Mapping bounded contexts...[/cyan]")
 
-    from core.agents import llm, extract_code_block
+    from core.agents import get_llm, extract_code_block
     from langchain_core.prompts import PromptTemplate
 
     prompt = PromptTemplate.from_template("""
     You are an Enterprise Architect analyzing a legacy Java monolith.
     Below is a list of file paths from the codebase.
-    
+
     Group these files into logical "Bounded Contexts" (e.g., OrderManagement, Accounting, Inventory).
-    
+
     Return a JSON object formatted specifically for a Neo4j / React-Force-Graph visualization.
     The JSON MUST have this exact schema:
     {{
@@ -677,15 +680,15 @@ def plan(args):
         {{"source": "FileName.java", "target": "DomainName", "label": "BELONGS_TO"}}
       ]
     }}
-    
+
     File Tree:
     {tree}
-    
+
     Output ONLY valid JSON wrapped in a ```json``` block.
     """)
 
     tree_text = "\n".join(java_files[:100])
-    chain = prompt | llm
+    chain = prompt | get_llm()
     response = chain.invoke({"tree": tree_text})
     graph_json = extract_code_block(response.content, "json")
 
@@ -737,7 +740,7 @@ def batch(args):
     _banner()
     uri      = os.getenv("NEO4J_URI",      "bolt://localhost:7687")
     user     = os.getenv("NEO4J_USER",     "neo4j")
-    password = os.getenv("NEO4J_PASSWORD", "flux_hackathon2026")
+    password = os.getenv("NEO4J_PASSWORD", "")
 
     _print("[bold cyan][*] Connecting to Neo4j to retrieve batch migration order...[/bold cyan]")
     driver = GraphDatabase.driver(uri, auth=(user, password))
@@ -905,6 +908,12 @@ Examples:
     migrate_parser.add_argument(
         "--baseline-command",
         help="External Java adapter command (stdin=JSON payload, stdout=JSON response)",
+    )
+    migrate_parser.add_argument(
+        "--call-graph-csv",
+        metavar="PATH",
+        default=None,
+        help="Path to OpenRewrite CallGraph.csv for high-accuracy AST ingestion (optional; bypasses javalang parsing)",
     )
 
     # ---- plan ----

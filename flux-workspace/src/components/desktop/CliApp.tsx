@@ -213,6 +213,8 @@ export function CliApp() {
             <div className="grid grid-cols-[130px_1fr] gap-x-3 gap-y-1">
               <span style={{ color: C.blue }}>migrate &lt;file&gt; &lt;method&gt;</span>
               <span style={{ color: C.dim }}>Run migration pipeline on a Java method</span>
+              <span style={{ color: C.blue }}>migrate &lt;file&gt; &lt;method&gt; --csv &lt;path&gt;</span>
+              <span style={{ color: C.dim }}>Use OpenRewrite CallGraph.csv for high-accuracy AST</span>
               <span style={{ color: C.blue }}>migrate</span>
               <span style={{ color: C.dim }}>Run with default: ShoppingCart.java / getGrandTotal</span>
               <span style={{ color: C.blue }}>clear / clr</span>
@@ -227,9 +229,17 @@ export function CliApp() {
         );
       } else if ((base === "flux" && parts[1] === "migrate") || base === "migrate") {
         const offset = base === "migrate" ? 1 : 2;
-        const file = parts[offset] || "ofbiz-framework/applications/order/src/main/java/org/apache/ofbiz/order/shoppingcart/ShoppingCart.java";
+        const file   = parts[offset]     || "ofbiz-framework/applications/order/src/main/java/org/apache/ofbiz/order/shoppingcart/ShoppingCart.java";
         const method = parts[offset + 1] || "getGrandTotal";
-        startMigration(file, method);
+        const rest   = parts.slice(offset + 2);
+        let csvPath: string | undefined;
+        for (let i = 0; i < rest.length; i++) {
+          if (rest[i] === "--csv" && rest[i + 1]) {
+            csvPath = rest[i + 1];
+            i++;
+          }
+        }
+        startMigration(file, method, csvPath ? { callGraphCsvPath: csvPath } : undefined);
       } else {
         responseNode = (
           <div key={history.length + "_res"} className="py-1" style={{ color: C.red }}>

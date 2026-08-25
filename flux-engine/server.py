@@ -86,6 +86,7 @@ class MigrateRequest(BaseModel):
     source_lang: str = "java"
     source_framework: str = "ofbiz"
     neo4j_bypass: bool = False
+    call_graph_csv_path: str | None = None
 
 
 # ── Helpers ──
@@ -252,6 +253,7 @@ async def migrate_stream(request: MigrateRequest):
             "source_lang": request.source_lang,
             "source_framework": request.source_framework,
             "neo4j_bypass": request.neo4j_bypass,
+            "call_graph_csv_path": request.call_graph_csv_path,
             "test_payload": {},
             "expected_legacy_output": {},
             "formula_ir": None,
