@@ -1,36 +1,106 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# flux-workspace
+
+macOS-style desktop UI for the Flux migration engine. Renders the Java→Python pipeline as a live, interactive desktop environment — floating windows, infinite canvas, SSE-driven progress.
+
+**Stack:** Next.js 15 · React 19 · TypeScript · Tailwind CSS · Three.js
+
+---
+
+## What It Is
+
+Not a dashboard. A simulated desktop OS where each migration stage (CLI input, AST graph, code output, parity harness) lives in its own draggable, resizable window. Pipeline state streams in real-time from the backend via Server-Sent Events and drives all UI state.
+
+---
 
 ## Getting Started
 
-First, run the development server:
-
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+npm install
+npm run dev       # http://localhost:3000
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Requires the backend (`flux-engine/server.py`) running on port 8000. Set `NEXT_PUBLIC_API_BASE` if the backend is elsewhere.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+```bash
+# flux-workspace/.env.local
+NEXT_PUBLIC_API_BASE=http://localhost:8000
+```
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+---
 
-## Learn More
+## Architecture
 
-To learn more about Next.js, take a look at the following resources:
+### Canvas
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+`FluxDesktop` — infinite pan/zoom canvas. Pan with Ctrl+drag or middle-mouse. Zoom with scroll wheel. Aurora gradient layers render behind all windows.
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+### Window System
 
-## Deploy on Vercel
+`WindowManager` — React context acting as a window state machine. Tracks open/minimized/maximized state and z-index stack for all windows. Windows are connected by animated SVG curves (`WindowConnections`) that trace the pipeline flow: CLI → AST → Graph → Parity.
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+`FluxWindow` — individual window shell. Traffic-light controls (close/minimize/maximize), draggable title bar, resizable right/bottom edges, double-click to maximize.
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+### Apps (window contents)
+
+| App | Window | Purpose |
+|-----|--------|---------|
+| `CliApp` | CLI | Terminal emulator — submit migration requests |
+| `AstApp` | AST | AST call graph visualizer |
+| `GraphApp` | Graph | 3D dependency graph (Three.js) |
+| `ParityHarness` | Parity | Run T1/T3/Shadow validation tiers, view results |
+
+### Pipeline State
+
+`MigrationContext` (`src/components/lib/migration.tsx`) — React context that owns the SSE connection to `POST /api/migrate/stream`. Parses `node_update`, `migration_completed`, `migration_failed`, and `stream_end` events and exposes pipeline state to all components.
+
+`DynamicIsland` — pill-shaped status indicator in the menu bar. Expands on active migration to show current node label and progress percentage. Collapses on idle.
+
+---
+
+## Project Structure
+
+```
+src/
+├── app/
+│   ├── page.tsx              entry point — MigrationProvider + FluxDesktop
+│   ├── layout.tsx            root layout
+│   ├── error.tsx             error boundary
+│   └── docs/page.tsx         documentation page
+├── components/
+│   ├── desktop/
+│   │   ├── FluxDesktop.tsx   infinite canvas + aurora
+│   │   ├── WindowManager.tsx window state machine
+│   │   ├── DynamicIsland.tsx pipeline progress pill
+│   │   ├── FluxMenubar.tsx   top menu bar
+│   │   ├── WindowConnections.tsx SVG pipeline connectors
+│   │   ├── CliApp.tsx        CLI window
+│   │   ├── AstApp.tsx        AST window
+│   │   ├── GraphApp.tsx      Graph window (Three.js)
+│   │   ├── ParityHarness.tsx Parity window
+│   │   └── appRegistry.tsx   app metadata + factory
+│   ├── windows/
+│   │   ├── FluxWindow.tsx    draggable/resizable window
+│   │   └── types.ts          window TypeScript types
+│   └── ui/
+│       ├── liquid-glass.tsx       frosted glass base
+│       ├── liquid-glass-card.tsx  glass card component
+│       └── floating-dock.tsx     bottom dock
+└── lib/
+    └── utils.ts              Tailwind class helpers
+```
+
+---
+
+## SSE Event Contract
+
+The frontend consumes these events from `POST /api/migrate/stream`:
+
+| Event | Payload | Triggers |
+|-------|---------|----------|
+| `migration_started` | `{run_id}` | opens windows, resets state |
+| `node_update` | `{node, status, data}` | updates window for that node |
+| `migration_completed` | `{result}` | final state, enables parity |
+| `migration_failed` | `{error}` | error state, DynamicIsland red |
+| `stream_end` | — | closes SSE connection |
+
+Heartbeat comment sent every 30s to keep the connection alive.
