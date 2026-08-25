@@ -325,11 +325,14 @@ export function CliApp() {
 
   const saveSettings = useCallback(() => {
     try {
+      const prevProvider = localStorage.getItem("flux_llm_provider") || "groq";
+      const providerChanged = prevProvider !== llmProvider;
       localStorage.setItem("flux_llm_provider", llmProvider);
       if (llmKey.trim()) localStorage.setItem("flux_groq_api_key", llmKey.trim());
       else localStorage.removeItem("flux_groq_api_key");
-      if (llmModel.trim()) localStorage.setItem("flux_llm_model", llmModel.trim());
-      else localStorage.removeItem("flux_llm_model");
+      // Clear stored model when switching providers to avoid cross-provider model mismatch
+      if (providerChanged || !llmModel.trim()) localStorage.removeItem("flux_llm_model");
+      else localStorage.setItem("flux_llm_model", llmModel.trim());
       localStorage.setItem("flux_target_lang", llmTargetLang);
     } catch {}
     window.dispatchEvent(new CustomEvent('flux:settings-saved'));

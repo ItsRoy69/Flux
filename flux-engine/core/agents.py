@@ -73,6 +73,28 @@ get_llm = _get_llm
 
 _PROVIDERS = ("groq", "anthropic", "openai", "mistral", "deepseek")
 
+_PROVIDER_DEFAULTS = {
+    "groq":      "llama-3.3-70b-versatile",
+    "anthropic": "claude-3-5-sonnet-20241022",
+    "openai":    "gpt-4o",
+    "mistral":   "mistral-large-latest",
+    "deepseek":  "deepseek-chat",
+}
+
+# Model name prefixes that are Groq-specific — reject them for other providers
+_GROQ_MODEL_HINTS = ("llama", "mixtral", "gemma", "whisper", "meta-llama", "llama3")
+
+def _resolve_model(model: str | None, provider: str) -> str:
+    """Return a safe model name for the given provider, ignoring stale cross-provider values."""
+    default = _PROVIDER_DEFAULTS.get(provider, "")
+    if not model:
+        return default
+    if provider != "groq" and any(model.lower().startswith(h) for h in _GROQ_MODEL_HINTS):
+        print(f"[!] Model '{model}' looks like a Groq model — ignoring for provider '{provider}', using default '{default}'")
+        return default
+    return model
+
+
 def _make_llm(api_key: str | None = None, model: str | None = None, provider: str | None = None):
     """Return a per-request LLM for the given provider. Raises if no api_key supplied."""
     if not api_key:
@@ -80,20 +102,20 @@ def _make_llm(api_key: str | None = None, model: str | None = None, provider: st
             "No API key configured. Type 'settings' in the Flux CLI to set your provider and API key."
         )
     p = (provider or "groq").lower()
+    m = _resolve_model(model, p)
     if p == "groq":
-        default_model = _discovered_model or "llama-3.3-70b-versatile"
-        return ChatGroq(model=model or default_model, temperature=0.1, api_key=api_key)
+        return ChatGroq(model=m or _discovered_model or "llama-3.3-70b-versatile", temperature=0.1, api_key=api_key)
     elif p == "anthropic":
         from langchain_anthropic import ChatAnthropic
-        return ChatAnthropic(model=model or "claude-3-5-sonnet-20241022", temperature=0.1, api_key=api_key)
+        return ChatAnthropic(model=m, temperature=0.1, api_key=api_key)
     elif p == "openai":
-        return ChatOpenAI(model=model or "gpt-4o", temperature=0.1, api_key=api_key)
+        return ChatOpenAI(model=m, temperature=0.1, api_key=api_key)
     elif p == "mistral":
         from langchain_mistralai import ChatMistralAI
-        return ChatMistralAI(model=model or "mistral-large-latest", temperature=0.1, api_key=api_key)
+        return ChatMistralAI(model=m, temperature=0.1, api_key=api_key)
     elif p == "deepseek":
         return ChatOpenAI(
-            model=model or "deepseek-chat",
+            model=m,
             temperature=0.1,
             api_key=api_key,
             base_url="https://api.deepseek.com/v1",
