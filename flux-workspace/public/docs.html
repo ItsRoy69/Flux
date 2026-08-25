@@ -1,0 +1,1061 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Flux</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Syne:wght@400;500;600;700;800&family=DM+Sans:ital,opsz,wght@0,9..40,300;0,9..40,400;0,9..40,500;1,9..40,300&family=JetBrains+Mono:wght@400;500&display=swap">
+
+<style>
+  :root {
+    --bg: #0c1117;
+    --bg-surface: #161b23;
+    --bg-code: #1a2130;
+    --border: #242d3a;
+    --text: #e2e8f0;
+    --text-2: #8d99aa;
+    --text-3: #56626f;
+    --accent: #00E5FF;
+    --accent-dim: #0aa8c0;
+    --accent-bg: rgba(0,229,255,0.07);
+    --success: #3fb950;
+    --warning: #d29922;
+    --error: #f85149;
+    --tag-bg: #1e2530;
+    --tag-text: #8d99aa;
+    --mono: 'JetBrains Mono', 'Fira Code', monospace;
+    --sans: 'DM Sans', system-ui, sans-serif;
+    --display: 'Syne', system-ui, sans-serif;
+  }
+
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  html { font-size: 16px; scroll-behavior: smooth; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--sans);
+    font-size: 0.9375rem;
+    line-height: 1.7;
+    font-weight: 300;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .layout {
+    display: grid;
+    grid-template-columns: 230px 1fr;
+    min-height: 100vh;
+  }
+
+  @media (max-width: 860px) {
+    .layout { grid-template-columns: 1fr; }
+    .sidebar { display: none; }
+  }
+
+  /* Sidebar */
+  .sidebar {
+    position: sticky;
+    top: 0;
+    height: 100vh;
+    overflow-y: auto;
+    border-right: 1px solid var(--border);
+    padding: 2.5rem 1.5rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+    scrollbar-width: thin;
+    scrollbar-color: var(--border) transparent;
+  }
+
+  .sidebar-logo {
+    font-family: var(--display);
+    font-weight: 800;
+    font-size: 1.25rem;
+    letter-spacing: -0.03em;
+    color: var(--accent);
+    margin-bottom: 2rem;
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    text-shadow: 0 0 20px rgba(0,229,255,0.4);
+  }
+
+  .sidebar-logo svg { flex-shrink: 0; }
+
+  .nav-section-label {
+    font-family: var(--display);
+    font-size: 0.6875rem;
+    font-weight: 600;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--text-3);
+    padding: 1rem 0 0.35rem;
+  }
+
+  .nav-link {
+    display: block;
+    padding: 0.3rem 0.65rem;
+    font-size: 0.8125rem;
+    color: var(--text-2);
+    text-decoration: none;
+    border-radius: 5px;
+    transition: color 0.15s, background 0.15s;
+    font-weight: 400;
+  }
+  .nav-link:hover { color: var(--text); background: var(--bg-surface); }
+  .nav-link.active { color: var(--accent); background: var(--accent-bg); font-weight: 500; }
+
+  /* Main */
+  .main {
+    max-width: 780px;
+    padding: 3.5rem 3.5rem 8rem;
+  }
+  @media (max-width: 600px) { .main { padding: 2rem 1.25rem 4rem; } }
+
+  /* Page header */
+  .page-header {
+    margin-bottom: 3.5rem;
+    padding-bottom: 2rem;
+    border-bottom: 1px solid var(--border);
+  }
+  .page-eyebrow {
+    font-family: var(--display);
+    font-size: 0.6875rem;
+    font-weight: 600;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--accent);
+    margin-bottom: 0.75rem;
+  }
+  .page-title {
+    font-family: var(--display);
+    font-size: 2.75rem;
+    font-weight: 800;
+    line-height: 1.05;
+    letter-spacing: -0.04em;
+    color: var(--text);
+    margin-bottom: 0.85rem;
+    text-wrap: balance;
+  }
+  .page-subtitle {
+    font-size: 1.0625rem;
+    color: var(--text-2);
+    font-weight: 300;
+    line-height: 1.6;
+    max-width: 58ch;
+    margin-bottom: 1.5rem;
+  }
+
+  .tags { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+  .tag {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.2rem 0.6rem;
+    border-radius: 4px;
+    background: var(--tag-bg);
+    color: var(--tag-text);
+    font-size: 0.75rem;
+    font-family: var(--mono);
+  }
+
+  /* Sections */
+  .section { margin-bottom: 3.5rem; scroll-margin-top: 2rem; }
+
+  h2 {
+    font-family: var(--display);
+    font-size: 1.35rem;
+    font-weight: 700;
+    letter-spacing: -0.025em;
+    color: var(--text);
+    margin-bottom: 1.1rem;
+  }
+  h3 {
+    font-family: var(--display);
+    font-size: 1rem;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    color: var(--text);
+    margin-bottom: 0.6rem;
+    margin-top: 1.75rem;
+  }
+
+  p { margin-bottom: 0.9rem; color: var(--text-2); }
+  p:last-child { margin-bottom: 0; }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+
+  /* Code */
+  code {
+    font-family: var(--mono);
+    font-size: 0.8125rem;
+    background: var(--bg-code);
+    color: var(--accent);
+    padding: 0.15em 0.45em;
+    border-radius: 4px;
+    border: 1px solid var(--border);
+  }
+
+  pre {
+    background: var(--bg-code);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 1.35rem 1.5rem;
+    overflow-x: auto;
+    margin: 0.85rem 0 1.35rem;
+    position: relative;
+  }
+  pre code {
+    background: none;
+    border: none;
+    padding: 0;
+    font-size: 0.8125rem;
+    line-height: 1.7;
+    color: var(--text);
+  }
+  .comment { color: var(--text-3); font-style: italic; }
+  .kw { color: var(--accent); }
+  .str { color: var(--success); }
+  .num { color: #f97316; }
+
+  /* Copy button */
+  .copy-btn {
+    position: absolute;
+    top: 10px;
+    right: 10px;
+    width: 30px;
+    height: 30px;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    background: var(--bg-surface);
+    color: var(--text-3);
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: background 0.15s, color 0.15s, border-color 0.15s;
+  }
+  .copy-btn:hover { background: rgba(0,229,255,0.1); color: var(--accent); border-color: var(--accent-dim); }
+  .copy-btn.copied { color: var(--success); border-color: var(--success); background: rgba(63,185,80,0.1); }
+
+  /* Steps */
+  .steps { display: flex; flex-direction: column; gap: 0; counter-reset: step; }
+  .step { display: grid; grid-template-columns: 2.25rem 1fr; gap: 0 1rem; position: relative; }
+  .step::before {
+    content: '';
+    position: absolute;
+    left: 1.0625rem;
+    top: 2.5rem;
+    bottom: 0;
+    width: 1px;
+    background: var(--border);
+  }
+  .step:last-child::before { display: none; }
+  .step-num {
+    counter-increment: step;
+    width: 2.25rem;
+    height: 2.25rem;
+    border-radius: 50%;
+    background: var(--accent-bg);
+    border: 1.5px solid var(--accent-dim);
+    color: var(--accent);
+    font-family: var(--display);
+    font-weight: 700;
+    font-size: 0.8125rem;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    margin-top: 0.1rem;
+    z-index: 1;
+  }
+  .step-body { padding-bottom: 2.25rem; }
+  .step-title { font-family: var(--display); font-weight: 600; font-size: 0.9375rem; color: var(--text); margin-bottom: 0.4rem; }
+  .step-body p { font-size: 0.875rem; margin-bottom: 0.5rem; }
+
+  /* Pipeline diagram */
+  .pipeline { display: flex; flex-direction: column; gap: 0; margin: 1rem 0; }
+  .pipe-node { display: flex; align-items: flex-start; gap: 1rem; position: relative; }
+  .pipe-connector { display: flex; flex-direction: column; align-items: center; flex-shrink: 0; width: 2.5rem; }
+  .pipe-dot { width: 11px; height: 11px; border-radius: 50%; background: var(--accent); flex-shrink: 0; margin-top: 0.35rem; box-shadow: 0 0 8px rgba(0,229,255,0.5); }
+  .pipe-line { width: 1px; flex: 1; min-height: 1.5rem; background: var(--border); margin: 0.2rem 0; }
+  .pipe-body { padding-bottom: 1.35rem; }
+  .pipe-label { font-family: var(--display); font-weight: 600; font-size: 0.9rem; color: var(--text); margin-bottom: 0.2rem; }
+  .pipe-desc { font-size: 0.8125rem; color: var(--text-2); margin: 0; }
+  .pipe-tag {
+    display: inline-block;
+    font-size: 0.6875rem;
+    font-family: var(--mono);
+    color: var(--accent);
+    background: var(--accent-bg);
+    border: 1px solid rgba(0,229,255,0.2);
+    padding: 0.1rem 0.45rem;
+    border-radius: 3px;
+    margin-left: 0.5rem;
+    vertical-align: middle;
+  }
+
+  /* Env table */
+  .env-table { width: 100%; border-collapse: collapse; font-size: 0.8125rem; margin: 0.85rem 0 1.25rem; }
+  .env-table th {
+    text-align: left;
+    font-family: var(--display);
+    font-weight: 600;
+    font-size: 0.6875rem;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--text-3);
+    padding: 0.5rem 0.75rem;
+    border-bottom: 1px solid var(--border);
+  }
+  .env-table td { padding: 0.6rem 0.75rem; border-bottom: 1px solid var(--border); vertical-align: top; color: var(--text-2); }
+  .env-table td:first-child { font-family: var(--mono); font-size: 0.75rem; color: var(--accent); white-space: nowrap; }
+  .env-table tr:last-child td { border-bottom: none; }
+  .req-badge { display: inline-block; padding: 0.1rem 0.45rem; border-radius: 3px; font-size: 0.6875rem; font-family: var(--display); font-weight: 600; }
+  .req-badge.required { background: rgba(248,81,73,0.12); color: #f85149; border: 1px solid rgba(248,81,73,0.25); }
+  .req-badge.optional { background: var(--tag-bg); color: var(--tag-text); }
+
+  /* Callout */
+  .callout {
+    border-left: 3px solid var(--accent);
+    background: var(--accent-bg);
+    padding: 0.9rem 1.2rem;
+    border-radius: 0 8px 8px 0;
+    font-size: 0.875rem;
+    color: var(--text-2);
+    margin: 1rem 0;
+  }
+  .callout strong { color: var(--text); }
+  .callout.warn { border-color: var(--warning); background: rgba(210,153,34,0.07); }
+  .callout.error { border-color: var(--error); background: rgba(248,81,73,0.07); }
+
+  /* Status grid */
+  .status-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 0.75rem; margin: 1rem 0; }
+  .status-card {
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 0.9rem 1rem;
+    background: var(--bg-surface);
+  }
+  .status-card .label { font-size: 0.75rem; color: var(--text-3); font-family: var(--display); text-transform: uppercase; letter-spacing: 0.08em; margin-bottom: 0.3rem; }
+  .status-card .value { font-size: 0.875rem; color: var(--text); font-weight: 500; display: flex; align-items: center; gap: 0.4rem; }
+  .dot-ok { width: 7px; height: 7px; border-radius: 50%; background: var(--success); box-shadow: 0 0 6px rgba(63,185,80,0.6); flex-shrink: 0; }
+  .dot-warn { width: 7px; height: 7px; border-radius: 50%; background: var(--warning); flex-shrink: 0; }
+
+  /* File tree */
+  .file-tree { font-family: var(--mono); font-size: 0.8rem; line-height: 1.8; color: var(--text-2); }
+  .file-tree .dir { color: var(--text); font-weight: 500; }
+  .file-tree .cmt { color: var(--text-3); font-style: italic; }
+  .file-tree .hl { color: var(--accent); }
+
+  /* Footer */
+  .page-footer { margin-top: 5rem; padding-top: 1.5rem; border-top: 1px solid var(--border); font-size: 0.8125rem; color: var(--text-3); }
+</style>
+</head>
+<body>
+<div class="layout">
+
+  <!-- Sidebar -->
+  <aside class="sidebar">
+    <div class="sidebar-logo">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+        <path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5"/>
+      </svg>
+      Flux
+    </div>
+
+    <span class="nav-section-label">Getting Started</span>
+    <a class="nav-link" href="#overview">Overview</a>
+    <a class="nav-link" href="#prerequisites">Prerequisites</a>
+    <a class="nav-link" href="#setup">Setup</a>
+    <a class="nav-link" href="#running">Running (Neo4j → engine → UI)</a>
+
+    <span class="nav-section-label">How it works</span>
+    <a class="nav-link" href="#how-it-works">Step by step</a>
+    <a class="nav-link" href="#pipeline">Pipeline stages</a>
+    <a class="nav-link" href="#structure">Project structure</a>
+
+    <span class="nav-section-label">Reference</span>
+    <a class="nav-link" href="#cli">CLI commands</a>
+    <a class="nav-link" href="#env">Environment variables</a>
+    <a class="nav-link" href="#api">API endpoints</a>
+    <a class="nav-link" href="#validation">Validation tiers</a>
+    <a class="nav-link" href="#troubleshooting">Troubleshooting</a>
+  </aside>
+
+  <!-- Main content -->
+  <main class="main">
+
+    <header class="page-header">
+      <div class="page-eyebrow">Developer Documentation</div>
+      <h1 class="page-title">Flux Migration Engine</h1>
+      <p class="page-subtitle">
+        Flux is an AI-powered code migration engine. It reads legacy Java source code,
+        understands the business logic using LLM agents, and generates equivalent
+        Python microservices — then validates them automatically using parity testing.
+      </p>
+      <div class="tags">
+        <span class="tag">Python 3.11+</span>
+        <span class="tag">Next.js 16</span>
+        <span class="tag">LangGraph</span>
+        <span class="tag">FastAPI</span>
+        <span class="tag">Neo4j</span>
+        <span class="tag">Claude API</span>
+      </div>
+    </header>
+
+    <!-- Overview -->
+    <section class="section" id="overview">
+      <h2>Overview</h2>
+      <p>
+        Flux migrates business logic from a legacy Java monolith (Apache OFBiz) to
+        modern Python microservices. It does this autonomously — you give it a Java
+        file and a method name, and it handles everything from parsing to generating
+        and validating the new service.
+      </p>
+      <p>
+        The frontend at <code>localhost:3000</code> is a desktop-style OS UI — it has
+        a terminal (Flux CLI), an AST viewer, a pipeline graph, and a parity harness,
+        all as draggable windows on an infinite canvas.
+      </p>
+      <div class="status-grid">
+        <div class="status-card">
+          <div class="label">Engine</div>
+          <div class="value"><span class="dot-ok"></span>flux-engine / port 8000</div>
+        </div>
+        <div class="status-card">
+          <div class="label">Frontend</div>
+          <div class="value"><span class="dot-ok"></span>flux-workspace / port 3000</div>
+        </div>
+        <div class="status-card">
+          <div class="label">Database</div>
+          <div class="value"><span class="dot-warn"></span>Neo4j / port 7687</div>
+        </div>
+        <div class="status-card">
+          <div class="label">LLM</div>
+          <div class="value"><span class="dot-ok"></span>Claude (Anthropic API)</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Prerequisites -->
+    <section class="section" id="prerequisites">
+      <h2>Prerequisites</h2>
+      <p>Install these before running Flux:</p>
+      <ul style="margin: 0.5rem 0 1rem 1.25rem; color: var(--text-2); line-height: 2;">
+        <li>Python 3.11 or later</li>
+        <li>Node.js 20+ and npm</li>
+        <li>Docker and Docker Compose (for Neo4j)</li>
+        <li>An Anthropic API key — <a href="https://console.anthropic.com" target="_blank">console.anthropic.com</a></li>
+      </ul>
+    </section>
+
+    <!-- Setup -->
+    <section class="section" id="setup">
+      <h2>Setup</h2>
+      <div class="steps">
+
+        <div class="step">
+          <div class="step-num">1</div>
+          <div class="step-body">
+            <div class="step-title">Clone and enter the repo</div>
+            <pre><code>git clone https://github.com/ItsRoy69/Flux.git
+cd Flux</code></pre>
+          </div>
+        </div>
+
+        <div class="step">
+          <div class="step-num">2</div>
+          <div class="step-body">
+            <div class="step-title">Set up Python environment</div>
+            <p>Create a virtual environment and install dependencies.</p>
+            <pre><code>python -m venv .venv
+<span class="comment"># Windows</span>
+.venv\Scripts\activate
+<span class="comment"># macOS / Linux</span>
+source .venv/bin/activate
+
+pip install -r requirements.txt</code></pre>
+          </div>
+        </div>
+
+        <div class="step">
+          <div class="step-num">3</div>
+          <div class="step-body">
+            <div class="step-title">Configure environment variables</div>
+            <p>Copy the example file and fill in your keys.</p>
+            <pre><code>cp .env.example .env</code></pre>
+            <p>Open <code>.env</code> and set at minimum:</p>
+            <pre><code>ANTHROPIC_API_KEY=sk-ant-...
+NEO4J_URI=bolt://localhost:7687
+NEO4J_USER=neo4j
+NEO4J_PASSWORD=your-password</code></pre>
+          </div>
+        </div>
+
+        <div class="step">
+          <div class="step-num">4</div>
+          <div class="step-body">
+            <div class="step-title">Start Neo4j via Docker</div>
+            <p>Neo4j stores the AST graph. Start it with:</p>
+            <pre><code>docker-compose up -d</code></pre>
+            <p>Neo4j browser is available at <code>http://localhost:7474</code>. The bolt endpoint for the engine is <code>bolt://localhost:7687</code>.</p>
+          </div>
+        </div>
+
+        <div class="step">
+          <div class="step-num">5</div>
+          <div class="step-body">
+            <div class="step-title">Install frontend dependencies</div>
+            <pre><code>cd flux-workspace
+npm install</code></pre>
+          </div>
+        </div>
+
+      </div>
+    </section>
+
+    <!-- Running -->
+    <section class="section" id="running">
+      <h2>Running the stack</h2>
+
+      <div class="callout warn" style="margin-bottom:1.5rem;">
+        <strong>Neo4j is required.</strong> The engine will not work without it. Start Neo4j <em>before</em> the engine. If you skip this step, every migration will fail with "Neo4j unreachable" immediately.
+      </div>
+
+      <div class="steps">
+
+        <div class="step">
+          <div class="step-num">1</div>
+          <div class="step-body">
+            <div class="step-title">Start Neo4j (Docker)</div>
+            <p>Run this once from the repo root. Docker starts Neo4j in the background — no dedicated terminal needed.</p>
+            <pre><code>docker-compose up -d</code></pre>
+            <p>Verify it started: <code>docker ps</code> should show a container named <code>neo4j</code>. Neo4j browser is at <code>http://localhost:7474</code> (bolt on port 7687).</p>
+            <p>If Docker isn't installed, download it from <a href="https://www.docker.com" target="_blank">docker.com</a> — it's the only supported way to run Neo4j for Flux.</p>
+          </div>
+        </div>
+
+        <div class="step">
+          <div class="step-num">2</div>
+          <div class="step-body">
+            <div class="step-title">Start the engine (Terminal 1)</div>
+            <pre><code><span class="comment"># from repo root, with .venv activated</span>
+python flux-engine/server.py</code></pre>
+            <p>You should see: <code>Uvicorn running on http://0.0.0.0:8000</code> and <code>[+] Neo4j connected at bolt://localhost:7687</code> in the logs.</p>
+            <p>If it says "Neo4j is unreachable" — Neo4j isn't up yet. Run step 1 first.</p>
+          </div>
+        </div>
+
+        <div class="step">
+          <div class="step-num">3</div>
+          <div class="step-body">
+            <div class="step-title">Start the frontend (Terminal 2)</div>
+            <pre><code>cd flux-workspace
+npm run dev</code></pre>
+            <p>Frontend starts at <code>http://localhost:3000</code>. Open this in your browser.</p>
+          </div>
+        </div>
+
+      </div>
+    </section>
+
+    <!-- How it works -->
+    <section class="section" id="how-it-works">
+      <h2>How it works — step by step</h2>
+      <p>
+        Here is the full end-to-end flow from the moment you type a command in the
+        terminal window to the moment a validated Python service is generated.
+      </p>
+
+      <div class="steps">
+
+        <div class="step">
+          <div class="step-num">1</div>
+          <div class="step-body">
+            <div class="step-title">You type a command in the Flux CLI</div>
+            <p>
+              Open the Flux CLI window (click the terminal icon in the dock, or
+              go to <strong>Terminal → New Terminal</strong> in the menu bar).
+              Type:
+            </p>
+            <pre><code>migrate ShoppingCart.java getGrandTotal</code></pre>
+            <p>
+              The CLI sends an HTTP POST to <code>localhost:8000/migrate</code>
+              with the file path and method name as the payload.
+            </p>
+          </div>
+        </div>
+
+        <div class="step">
+          <div class="step-num">2</div>
+          <div class="step-body">
+            <div class="step-title">Engine opens a Server-Sent Events stream</div>
+            <p>
+              <code>flux-engine/server.py</code> receives the request and opens an
+              SSE (Server-Sent Events) stream back to your browser. Every time
+              the pipeline completes a stage, it sends an event. You see these
+              events appear live in the CLI terminal window — no polling, pure push.
+            </p>
+          </div>
+        </div>
+
+        <div class="step">
+          <div class="step-num">3</div>
+          <div class="step-body">
+            <div class="step-title">Stage 1: AST Parsing → Neo4j graph</div>
+            <p>
+              <code>flux-engine/parsers/ast_ingester.py</code> reads the Java
+              source file using <code>javalang</code> and walks the AST tree.
+              Every class, method, field, and call edge is stored as a node and
+              relationship in Neo4j. This gives the LLM agents a structured,
+              queryable graph of the code — not just raw text.
+            </p>
+            <pre><code><span class="comment"># What is stored in Neo4j:</span>
+(:Class {name: "ShoppingCart"})
+  -[:HAS_METHOD]->
+(:Method {name: "getGrandTotal", returnType: "BigDecimal"})
+  -[:CALLS]->
+(:Method {name: "getSubTotal"})
+  -[:CALLS]->
+(:Method {name: "getTotalTax"})</code></pre>
+          </div>
+        </div>
+
+        <div class="step">
+          <div class="step-num">4</div>
+          <div class="step-body">
+            <div class="step-title">Stage 2: Discovery Agent — extract business logic</div>
+            <p>
+              <code>flux-engine/agents/discovery_agent.py</code> queries the Neo4j graph
+              and sends the relevant subgraph to Claude. Claude's job here is to
+              understand <em>what the method does</em>, not what the code looks like.
+              It outputs a <strong>Formula IR</strong> — a JSON representation of the
+              business formula, including:
+            </p>
+            <ul style="margin: 0.5rem 0 0.75rem 1.25rem; color: var(--text-2); font-size: 0.875rem; line-height: 2;">
+              <li>The mathematical formula as a string expression</li>
+              <li>Input variable names and their types</li>
+              <li>Constants and their values</li>
+              <li>Golden test cases (input → expected output pairs)</li>
+            </ul>
+            <pre><code><span class="comment"># Example Formula IR output:</span>
+{
+  <span class="str">"formula"</span>: <span class="str">"subTotal + totalTax + shippingCost - totalDiscount"</span>,
+  <span class="str">"inputs"</span>: [<span class="str">"subTotal"</span>, <span class="str">"totalTax"</span>, <span class="str">"shippingCost"</span>, <span class="str">"totalDiscount"</span>],
+  <span class="str">"test_cases"</span>: [
+    {<span class="str">"inputs"</span>: {<span class="str">"subTotal"</span>: <span class="num">100</span>, <span class="str">"totalTax"</span>: <span class="num">18</span>, ...}, <span class="str">"expected"</span>: <span class="num">118</span>}
+  ]
+}</code></pre>
+          </div>
+        </div>
+
+        <div class="step">
+          <div class="step-num">5</div>
+          <div class="step-body">
+            <div class="step-title">Stage 3: Architecture Agent — generate Python function</div>
+            <p>
+              <code>flux-engine/agents/architecture_agent.py</code> takes the Formula IR
+              and asks Claude to write a pure Python function that implements it exactly.
+              If the function fails validation (next stage), the agent automatically
+              retries with the failure feedback — up to a configurable retry limit.
+            </p>
+            <pre><code><span class="comment"># Example generated Python function:</span>
+<span class="kw">from</span> decimal <span class="kw">import</span> Decimal
+
+<span class="kw">def</span> get_grand_total(sub_total, total_tax, shipping_cost, total_discount):
+    <span class="kw">return</span> Decimal(str(sub_total)) \
+         + Decimal(str(total_tax)) \
+         + Decimal(str(shipping_cost)) \
+         - Decimal(str(total_discount))</code></pre>
+          </div>
+        </div>
+
+        <div class="step">
+          <div class="step-num">6</div>
+          <div class="step-body">
+            <div class="step-title">Stage 4: Validator — shadow parity testing</div>
+            <p>
+              <code>flux-engine/core/equivalence.py</code> runs the generated Python
+              function against every golden test case from the Formula IR. It compares
+              outputs using decimal-normalized diffing — not string equality — so that
+              <code>118.0</code> and <code>118.00</code> match correctly.
+            </p>
+            <p>
+              If any test case fails, the validator sends the diff back to the
+              Architecture Agent, which rewrites the function. This loop continues
+              until all cases pass or retries are exhausted.
+            </p>
+            <pre><code><span class="comment"># Validation result structure:</span>
+{
+  <span class="str">"validation_passed"</span>: <span class="kw">true</span>,
+  <span class="str">"parity_report"</span>: {
+    <span class="str">"summary"</span>: <span class="str">"3/3 test cases passed"</span>,
+    <span class="str">"cases"</span>: [...]
+  }
+}</code></pre>
+          </div>
+        </div>
+
+        <div class="step">
+          <div class="step-num">7</div>
+          <div class="step-body">
+            <div class="step-title">Stage 5: Wrapper — wrap in FastAPI router</div>
+            <p>
+              Once validation passes, <code>flux-engine/core/wrapper.py</code> uses
+              <code>plugins/target/fastapi_generator.py</code> to wrap the pure Python
+              function in a FastAPI router with a <code>POST</code> endpoint, Pydantic
+              request/response models, and error handling. No LLM involved here —
+              it is a deterministic template, so the API surface is always consistent.
+            </p>
+            <pre><code><span class="comment"># Generated FastAPI service (modern-invoices/):</span>
+<span class="kw">from</span> fastapi <span class="kw">import</span> APIRouter
+<span class="kw">from</span> pydantic <span class="kw">import</span> BaseModel
+
+router = APIRouter()
+
+<span class="kw">class</span> GetGrandTotalRequest(BaseModel):
+    sub_total: float
+    total_tax: float
+    shipping_cost: float
+    total_discount: float
+
+@router.post(<span class="str">"/getGrandTotal"</span>)
+<span class="kw">def</span> get_grand_total(req: GetGrandTotalRequest):
+    <span class="kw">return</span> {<span class="str">"result"</span>: get_grand_total_logic(**req.dict())}</code></pre>
+          </div>
+        </div>
+
+        <div class="step">
+          <div class="step-num">8</div>
+          <div class="step-body">
+            <div class="step-title">You see the result in the UI</div>
+            <p>
+              The CLI terminal streams each stage's status as it completes.
+              The Dynamic Island (top center of the desktop) shows progress
+              and changes to "Migration Passed" with a green indicator when done.
+              The generated service files appear in <code>modern-invoices/</code>.
+            </p>
+          </div>
+        </div>
+
+      </div>
+    </section>
+
+    <!-- Pipeline stages -->
+    <section class="section" id="pipeline">
+      <h2>Pipeline stages</h2>
+      <p>The LangGraph pipeline (<code>flux-engine/core/graph.py</code>) runs these nodes in order:</p>
+      <div class="pipeline">
+
+        <div class="pipe-node">
+          <div class="pipe-connector"><div class="pipe-dot"></div><div class="pipe-line"></div></div>
+          <div class="pipe-body">
+            <div class="pipe-label">ast_context_node <span class="pipe-tag">core/graph.py</span></div>
+            <div class="pipe-desc">Reads Java source with <code>javalang</code>. Ingests class hierarchy, methods, fields, and call edges into Neo4j. Stores context in pipeline state.</div>
+          </div>
+        </div>
+
+        <div class="pipe-node">
+          <div class="pipe-connector"><div class="pipe-dot"></div><div class="pipe-line"></div></div>
+          <div class="pipe-body">
+            <div class="pipe-label">discovery_agent <span class="pipe-tag">agents/discovery_agent.py</span></div>
+            <div class="pipe-desc">Queries the Neo4j graph. Calls Claude to extract the business formula as a structured Formula IR JSON. Generates golden test cases.</div>
+          </div>
+        </div>
+
+        <div class="pipe-node">
+          <div class="pipe-connector"><div class="pipe-dot"></div><div class="pipe-line"></div></div>
+          <div class="pipe-body">
+            <div class="pipe-label">architecture_agent <span class="pipe-tag">agents/architecture_agent.py</span></div>
+            <div class="pipe-desc">Takes the Formula IR and prompts Claude to write a pure Python function. Retries with validator feedback if tests fail (configurable retry limit).</div>
+          </div>
+        </div>
+
+        <div class="pipe-node">
+          <div class="pipe-connector"><div class="pipe-dot"></div><div class="pipe-line"></div></div>
+          <div class="pipe-body">
+            <div class="pipe-label">validator <span class="pipe-tag">core/equivalence.py</span></div>
+            <div class="pipe-desc">Runs generated Python against golden test cases. Uses decimal-normalized diff. Sends failure context back to architecture_agent if any case fails.</div>
+          </div>
+        </div>
+
+        <div class="pipe-node">
+          <div class="pipe-connector"><div class="pipe-dot"></div></div>
+          <div class="pipe-body">
+            <div class="pipe-label">wrapper <span class="pipe-tag">core/wrapper.py</span></div>
+            <div class="pipe-desc">Wraps the validated function in a FastAPI (or Express) router using a deterministic template. Writes output to <code>modern-invoices/</code>.</div>
+          </div>
+        </div>
+
+      </div>
+    </section>
+
+    <!-- Project structure -->
+    <section class="section" id="structure">
+      <h2>Project structure</h2>
+      <pre><code class="file-tree"><span class="dir">Flux/</span>
+  <span class="dir">flux-engine/</span>           <span class="cmt"># Python backend</span>
+    <span class="dir">core/</span>
+      agents.py          <span class="cmt"># Discovery + Architecture LLM agents</span>
+      equivalence.py     <span class="cmt"># Decimal normalization + parity diff</span>
+      formula_ir.py      <span class="cmt"># Formula IR schema extractor</span>
+      golden.py          <span class="cmt"># Golden fixture loader</span>
+      graph.py           <span class="cmt"># LangGraph pipeline orchestration</span>
+      state.py           <span class="cmt"># FluxState TypedDict</span>
+      wrapper.py         <span class="cmt"># FastAPI/Express router generator</span>
+      baseline.py        <span class="cmt"># Baseline adapter for parity</span>
+      parity_report.py   <span class="cmt"># Parity report generator</span>
+    <span class="dir">agents/</span>
+      discovery_agent.py <span class="cmt"># Stage 2 agent</span>
+      architecture_agent.py <span class="cmt"># Stage 3 agent</span>
+      orchestrator.py    <span class="cmt"># Agent orchestration helpers</span>
+    <span class="dir">parsers/</span>
+      ast_ingester.py    <span class="cmt"># Java AST to Neo4j graph</span>
+    <span class="dir">plugins/</span>
+      <span class="dir">source/</span>
+        java_adapter.py  <span class="cmt"># Java source code adapter</span>
+      <span class="dir">target/</span>
+        fastapi_generator.py  <span class="cmt"># FastAPI output plugin</span>
+        express_generator.py  <span class="cmt"># Express.js output plugin</span>
+    <span class="dir">tests/</span>
+      baselines/         <span class="cmt"># Golden fixtures (JSON)</span>
+    server.py            <span class="cmt"># FastAPI SSE server (port 8000)</span>
+    gateway.py           <span class="cmt"># API gateway (legacy routing)</span>
+
+  <span class="dir">flux-workspace/</span>        <span class="cmt"># Next.js 16 frontend</span>
+    <span class="dir">src/</span>
+      <span class="dir">app/</span>
+        page.tsx         <span class="cmt"># Root page</span>
+        <span class="dir">docs/</span>
+          page.tsx       <span class="cmt"># Documentation page (/docs)</span>
+      <span class="dir">components/desktop/</span>
+        FluxDesktop.tsx  <span class="cmt"># Main OS desktop shell</span>
+        FluxMenubar.tsx  <span class="cmt"># Top menu bar</span>
+        DynamicIsland.tsx <span class="cmt"># Migration progress indicator</span>
+        WindowManager.tsx <span class="cmt"># Floating window system</span>
+        CliApp.tsx       <span class="cmt"># Terminal emulator window</span>
+        AstApp.tsx       <span class="cmt"># AST viewer window</span>
+        GraphApp.tsx     <span class="cmt"># Pipeline graph window</span>
+        ParityHarness.tsx <span class="cmt"># Parity test harness window</span>
+      <span class="dir">lib/</span>
+        migration.tsx    <span class="cmt"># SSE client + migration state</span>
+    <span class="dir">public/</span>
+      docs.html          <span class="cmt"># This file</span>
+
+  <span class="dir">flux-cli/</span>
+    flux.py              <span class="cmt"># Command-line interface entry point</span>
+
+  <span class="dir">migration-workspace/</span>   <span class="cmt"># Test Java projects (migration sources)</span>
+  <span class="dir">scripts/</span>              <span class="cmt"># Utility and debug scripts</span>
+  <span class="dir">docs/</span>                 <span class="cmt"># Planning documents</span>
+  docker-compose.yml     <span class="cmt"># Neo4j Docker setup</span>
+  requirements.txt       <span class="cmt"># Python dependencies</span>
+  .env.example           <span class="cmt"># Environment variable template</span></code></pre>
+    </section>
+
+    <!-- CLI commands -->
+    <section class="section" id="cli">
+      <h2>CLI commands</h2>
+      <p>Type these in the Flux CLI terminal window (open via the terminal icon in the dock).</p>
+
+      <h3>migrate</h3>
+      <pre><code>migrate &lt;java-file-path&gt; &lt;method-name&gt;
+
+<span class="comment"># Example — migrate getGrandTotal from ShoppingCart.java:</span>
+migrate ofbiz-framework/applications/order/src/main/java/org/apache/ofbiz/order/shoppingcart/ShoppingCart.java getGrandTotal
+
+<span class="comment"># Short form — uses default file and method if omitted:</span>
+migrate</code></pre>
+
+      <h3>clear / clr</h3>
+      <pre><code>clear    <span class="comment"># clears terminal history</span>
+clr      <span class="comment"># alias</span></code></pre>
+
+      <h3>help</h3>
+      <pre><code>help    <span class="comment"># shows available commands</span></code></pre>
+
+      <div class="callout">
+        You can also trigger migrations via the <strong>Run menu</strong> in the menu bar
+        or by clicking <strong>Run &rarr; Start Migration</strong>.
+      </div>
+    </section>
+
+    <!-- Environment variables -->
+    <section class="section" id="env">
+      <h2>Environment variables</h2>
+      <p>Set these in your <code>.env</code> file (copy from <code>.env.example</code>).</p>
+      <table class="env-table">
+        <thead>
+          <tr><th>Variable</th><th>Required</th><th>Description</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>ANTHROPIC_API_KEY</td>
+            <td><span class="req-badge required">required</span></td>
+            <td>Claude API key from <a href="https://console.anthropic.com" target="_blank">console.anthropic.com</a>. Used by both discovery and architecture agents.</td>
+          </tr>
+          <tr>
+            <td>NEO4J_URI</td>
+            <td><span class="req-badge required">required</span></td>
+            <td>Neo4j bolt URI. Default: <code>bolt://localhost:7687</code></td>
+          </tr>
+          <tr>
+            <td>NEO4J_USER</td>
+            <td><span class="req-badge required">required</span></td>
+            <td>Neo4j username. Default: <code>neo4j</code></td>
+          </tr>
+          <tr>
+            <td>NEO4J_PASSWORD</td>
+            <td><span class="req-badge required">required</span></td>
+            <td>Neo4j password. Set this to whatever you configured in Docker.</td>
+          </tr>
+          <tr>
+            <td>GROQ_API_KEY</td>
+            <td><span class="req-badge optional">optional</span></td>
+            <td>Groq API key for using Groq-hosted models as an alternative to Claude.</td>
+          </tr>
+          <tr>
+            <td>CEREBRAS_API_KEY</td>
+            <td><span class="req-badge optional">optional</span></td>
+            <td>Cerebras API key for Cerebras-hosted inference.</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <!-- API endpoints -->
+    <section class="section" id="api">
+      <h2>API endpoints</h2>
+      <p>The engine exposes these endpoints at <code>http://localhost:8000</code>.</p>
+
+      <h3>POST /migrate</h3>
+      <p>Starts a migration. Returns an SSE stream of pipeline events.</p>
+      <pre><code><span class="comment"># Request body:</span>
+{
+  <span class="str">"file_path"</span>: <span class="str">"path/to/File.java"</span>,
+  <span class="str">"target_method"</span>: <span class="str">"methodName"</span>
+}
+
+<span class="comment"># SSE events emitted during migration:</span>
+<span class="str">"migration_started"</span>   <span class="comment"># pipeline begins</span>
+<span class="str">"node"</span>                <span class="comment"># each stage completes (node name + state snapshot)</span>
+<span class="str">"migration_completed"</span> <span class="comment"># all stages passed</span>
+<span class="str">"error"</span>               <span class="comment"># fatal error with traceback</span>
+<span class="str">"stream_end"</span>          <span class="comment"># SSE stream closing</span></code></pre>
+
+      <h3>GET /health</h3>
+      <pre><code><span class="comment"># Returns engine status:</span>
+{ <span class="str">"status"</span>: <span class="str">"ok"</span>, <span class="str">"neo4j"</span>: <span class="str">"connected"</span> }</code></pre>
+    </section>
+
+    <!-- Validation tiers -->
+    <section class="section" id="validation">
+      <h2>Validation tiers</h2>
+      <p>Flux uses a multi-tier shadow validation strategy to ensure the generated Python matches the Java exactly.</p>
+
+      <h3>T1 — Golden fixture tests</h3>
+      <p>
+        The discovery agent generates test cases directly from the code analysis.
+        These run first and are the fastest check.
+      </p>
+
+      <h3>T2 — Baseline adapter tests</h3>
+      <p>
+        <code>FluxBaselineAdapter.java</code> (in <code>ofbiz-framework</code>) runs the
+        original Java method with the same inputs and returns the output. The Python output
+        is compared against this ground truth using decimal-normalized diff.
+      </p>
+      <pre><code><span class="comment"># Run baseline adapter:</span>
+java -cp ofbiz-framework/... org.apache.ofbiz.order.flux.FluxBaselineAdapter</code></pre>
+
+      <h3>T3 — Parity harness (live)</h3>
+      <p>
+        The Parity Harness window in the UI lets you manually submit inputs and compare
+        the Java and Python outputs side by side. Use this for edge cases the automatic
+        tests don't cover.
+      </p>
+
+      <div class="callout warn">
+        <strong>Decimal rounding note.</strong> Known rounding differences may occur for
+        fixtures involving percentage price adjustments. The LLM-generated function may
+        round differently than the Java reference. This is a prompt-engineering issue —
+        not a setup problem. Retry the migration or add explicit rounding in the prompt.
+      </div>
+    </section>
+
+    <!-- Troubleshooting -->
+    <section class="section" id="troubleshooting">
+      <h2>Troubleshooting</h2>
+
+      <h3>ModuleNotFoundError: No module named 'plugins.target'</h3>
+      <p>The <code>plugins/target/</code> directory is missing. This happens if the directory was accidentally zipped. Fix:</p>
+      <pre><code>ls flux-engine/plugins/
+<span class="comment"># If you see target.zip instead of a target/ directory:</span>
+cd flux-engine/plugins
+unzip target.zip
+rm target.zip</code></pre>
+
+      <h3>Engine fails to connect to Neo4j</h3>
+      <p>Check Docker is running and the container is up:</p>
+      <pre><code>docker ps                 <span class="comment"># should show neo4j container</span>
+docker-compose up -d      <span class="comment"># start if not running</span></code></pre>
+      <p>Also verify your <code>NEO4J_URI</code>, <code>NEO4J_USER</code>, and <code>NEO4J_PASSWORD</code> match what Docker configured.</p>
+
+      <h3>Hydration error on localhost:3000</h3>
+      <p>The Next.js dev server has a stale SSR cache. Fix: stop and restart the dev server.</p>
+      <pre><code>cd flux-workspace
+<span class="comment"># Ctrl+C to stop, then:</span>
+npm run dev</code></pre>
+
+      <h3>SSE stream receives no events</h3>
+      <p>The engine sends a heartbeat comment every 30 seconds. If you see nothing for longer, the pipeline likely crashed. Check the engine terminal for a Python traceback.</p>
+
+      <h3>UnicodeDecodeError on Java file</h3>
+      <p>The engine reads Java files with <code>errors="replace"</code>, so this should not crash. If you see garbled output in the AST viewer, the source file may be in a non-UTF-8 encoding — convert it first.</p>
+      <pre><code>iconv -f latin1 -t utf-8 File.java -o File.java</code></pre>
+    </section>
+
+    <footer class="page-footer">
+      Flux &middot; AI migration engine &middot; <a href="https://github.com/ItsRoy69/Flux" target="_blank">github.com/ItsRoy69/Flux</a>
+    </footer>
+
+  </main>
+</div>
+
+<script>
+  // Active sidebar link on scroll
+  const sections = document.querySelectorAll('.section');
+  const links = document.querySelectorAll('.nav-link');
+  const obs = new IntersectionObserver((entries) => {
+    entries.forEach(e => {
+      if (e.isIntersecting) {
+        links.forEach(l => l.classList.remove('active'));
+        const active = document.querySelector(`.nav-link[href="#${e.target.id}"]`);
+        if (active) active.classList.add('active');
+      }
+    });
+  }, { rootMargin: '-15% 0px -70% 0px' });
+  sections.forEach(s => obs.observe(s));
+
+  // Copy buttons on all pre blocks
+  document.querySelectorAll('pre').forEach(pre => {
+    const btn = document.createElement('button');
+    btn.className = 'copy-btn';
+    btn.title = 'Copy';
+    btn.innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>';
+    pre.style.position = 'relative';
+    pre.appendChild(btn);
+    btn.addEventListener('click', () => {
+      const text = pre.querySelector('code')?.innerText ?? pre.innerText;
+      navigator.clipboard.writeText(text.replace(btn.innerText, '').trim()).then(() => {
+        btn.innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>';
+        btn.classList.add('copied');
+        setTimeout(() => {
+          btn.innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>';
+          btn.classList.remove('copied');
+        }, 1500);
+      });
+    });
+  });
+</script>
+</body>
+</html>

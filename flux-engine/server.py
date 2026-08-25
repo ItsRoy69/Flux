@@ -1,0 +1,315 @@
+﻿"""
+server.py — FastAPI SSE bridge for the Flux LangGraph pipeline.
+
+Exposes the existing flux_pipeline via Server-Sent Events so the
+Sandbox frontend can stream real migration progress without any mock data.
+"""
+
+import os
+import sys
+import json
+import uuid
+import re
+import time
+import traceback
+from datetime import datetime, timezone
+
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel
+
+# ── Path setup ──
+# Ensure flux-engine modules are importable
+engine_path = os.path.abspath(os.path.join(os.path.dirname(__file__)))
+if engine_path not in sys.path:
+    sys.path.insert(0, engine_path)
+
+from dotenv import load_dotenv
+load_dotenv(os.path.join(os.path.dirname(__file__), '..', '.env'))
+
+_REQUIRED_ENV_VARS = ["GROQ_API_KEY"]
+_missing_vars = [v for v in _REQUIRED_ENV_VARS if not os.environ.get(v)]
+if _missing_vars:
+    print(f"ERROR: Missing required environment variables: {', '.join(_missing_vars)}", file=sys.stderr)
+    sys.exit(1)
+
+# Import the REAL compiled LangGraph pipeline
+from core.graph import flux_pipeline
+
+
+# ── FastAPI App ──
+app = FastAPI(title="Flux Pipeline Server", version="1.0.0")
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=os.environ.get("ALLOWED_ORIGINS", "http://localhost:3000").split(","),
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+# ── Request Schema ──
+class MigrateRequest(BaseModel):
+    file_path: str
+    target_method: str
+    baseline_mode: str = "provisional"
+
+
+# ── Helpers ──
+def _sse_event(event: str, data: dict) -> str:
+    """Format a single SSE event string."""
+    payload = json.dumps(data, default=str)
+    return f"event: {event}\ndata: {payload}\n\n"
+
+
+def _extract_java_method(java_code: str, method_name: str) -> str:
+    """Extract a single method from a Java source file."""
+    pattern = re.compile(
+        rf"(public|protected|private|static|\s)+[\w\<\>\[\]]+\s+{method_name}\s*\("
+    )
+    match = pattern.search(java_code)
+    if not match:
+        return java_code
+
+    start_idx = match.start()
+    brace_start = java_code.find("{", start_idx)
+    if brace_start == -1:
+        return java_code
+
+    brace_count = 0
+    end_idx = -1
+    in_string = False
+    in_line_comment = False
+    i = brace_start
+    while i < len(java_code):
+        ch = java_code[i]
+        if in_line_comment:
+            if ch == "\n":
+                in_line_comment = False
+        elif in_string:
+            if ch == "\\":
+                i += 1  # skip escaped char
+            elif ch == '"':
+                in_string = False
+        else:
+            if ch == "/" and i + 1 < len(java_code) and java_code[i + 1] == "/":
+                in_line_comment = True
+            elif ch == '"':
+                in_string = True
+            elif ch == "{":
+                brace_count += 1
+            elif ch == "}":
+                brace_count -= 1
+                if brace_count == 0:
+                    end_idx = i
+                    break
+        i += 1
+
+    if end_idx != -1:
+        return java_code[start_idx : end_idx + 1].strip()
+    return java_code
+
+
+def _resolve_file_path(file_path: str) -> str:
+    """Resolve file_path that may be a bare filename or relative path.
+
+    Search order:
+      1. As-is (absolute or already-correct relative path)
+      2. Relative to repo root (parent of flux-engine/)
+      3. Recursive search under repo root for a matching basename
+    """
+    if os.path.exists(file_path):
+        return file_path
+
+    repo_root = os.path.dirname(engine_path)
+    candidate = os.path.join(repo_root, file_path)
+    if os.path.exists(candidate):
+        return candidate
+
+    basename = os.path.basename(file_path)
+    _skip = {'.git', 'node_modules', '__pycache__', 'target', 'build', '.venv', 'venv'}
+    for root, dirs, files in os.walk(repo_root):
+        dirs[:] = [d for d in dirs if d not in _skip and not d.startswith('.')]
+        if basename in files:
+            return os.path.join(root, basename)
+
+    return file_path  # unchanged — will fail with "File not found" below
+
+
+def _safe_state_snapshot(state_update: dict) -> dict:
+    """Create a JSON-serializable snapshot of the state update.
+    Truncates very large string fields to keep SSE payloads manageable."""
+    safe = {}
+    for key, value in state_update.items():
+        if isinstance(value, str) and len(value) > 5000:
+            safe[key] = value[:5000] + "[TRUNCATED at 5000 chars]"
+        elif isinstance(value, dict):
+            safe[key] = value
+        elif isinstance(value, list):
+            safe[key] = value
+        elif isinstance(value, (bool, int, float, type(None))):
+            safe[key] = value
+        else:
+            safe[key] = str(value)
+    return safe
+
+
+# ── Health Endpoint ──
+@app.get("/api/health")
+async def health():
+    return {"status": "ok"}
+
+
+# ── Migration Stream Endpoint ──
+@app.post("/api/migrate/stream")
+async def migrate_stream(request: MigrateRequest):
+    """
+    Starts a REAL Flux migration and streams pipeline events via SSE.
+    Uses the existing flux_pipeline.stream() from LangGraph.
+    """
+
+    def event_generator():
+        migration_id = f"mig-{uuid.uuid4().hex[:8]}"
+        now = datetime.now(timezone.utc).isoformat()
+
+        # ── Resolve and validate file ──
+        resolved_path = _resolve_file_path(request.file_path)
+        if not os.path.exists(resolved_path):
+            yield _sse_event("error", {
+                "migration_id": migration_id,
+                "error": f"File not found: {request.file_path}",
+                "timestamp": now,
+            })
+            return
+
+        # ── Read and extract Java method ──
+        try:
+            with open(resolved_path, "r", encoding="utf-8", errors="replace") as f:
+                full_java_code = f.read()
+            java_code = _extract_java_method(full_java_code, request.target_method)
+        except Exception as e:
+            yield _sse_event("error", {
+                "migration_id": migration_id,
+                "error": f"Failed to read file: {str(e)}",
+                "timestamp": now,
+            })
+            return
+
+        # ── Detect Golden Fixtures ──
+        baseline_mode = request.baseline_mode
+        manifest_path = os.path.join(engine_path, "tests", "baselines", request.target_method, "_manifest.json")
+        if os.path.exists(manifest_path):
+            baseline_mode = "golden_file"
+
+        # ── Build the initial state (same shape as CLI) ──
+        initial_state = {
+            "migration_id": migration_id,
+            "file_path": resolved_path,
+            "target_method": request.target_method,
+            "java_code": java_code,
+            "test_payload": {},
+            "expected_legacy_output": {},
+            "formula_ir": None,
+            "pure_function_source": None,
+            "wrapped_service_source": None,
+            "candidate_source": None,
+            "test_cases": None,
+            "baseline_mode": baseline_mode,
+            "baseline_command": None,
+            "validation_results": None,
+            "parity_report": None,
+            "retry_count": 0,
+        }
+
+        # ── Emit migration_started ──
+        yield _sse_event("migration_started", {
+            "migration_id": migration_id,
+            "file_path": resolved_path,
+            "target_method": request.target_method,
+            "timestamp": now,
+        })
+
+        # ── Stream the REAL pipeline ──
+        # NOTE: Full SSE timeout detection is not implemented; heartbeats keep the connection alive.
+        last_heartbeat = time.monotonic()
+        try:
+            for chunk in flux_pipeline.stream(initial_state):
+                ts = datetime.now(timezone.utc).isoformat()
+
+                # LangGraph stream v1 yields dict of {node_name: state_update}
+                for node_name, state_update in chunk.items():
+                    safe_update = _safe_state_snapshot(state_update)
+
+                    yield _sse_event("node", {
+                        "migration_id": migration_id,
+                        "node": node_name,
+                        "timestamp": ts,
+                        "state": safe_update,
+                    })
+
+                    now_mono = time.monotonic()
+                    if now_mono - last_heartbeat >= 30:
+                        yield ": heartbeat\n\n"
+                        last_heartbeat = now_mono
+
+                    # Check for terminal conditions in the state update
+                    if state_update.get("validation_passed") is True:
+                        yield _sse_event("migration_completed", {
+                            "migration_id": migration_id,
+                            "timestamp": ts,
+                            "validation_passed": True,
+                            "parity_report": state_update.get("parity_report"),
+                        })
+                    elif state_update.get("validation_passed") is False:
+                        yield _sse_event("migration_failed", {
+                            "migration_id": migration_id,
+                            "timestamp": ts,
+                            "validation_passed": False,
+                            "error": state_update.get("parity_report") or "Validation failed",
+                            "parity_report": state_update.get("parity_report"),
+                        })
+
+        except (KeyboardInterrupt, SystemExit):
+            raise
+        except (ValueError, RuntimeError) as e:
+            ts = datetime.now(timezone.utc).isoformat()
+            yield _sse_event("error", {
+                "migration_id": migration_id,
+                "error": str(e),
+                "traceback": traceback.format_exc(),
+                "timestamp": ts,
+            })
+            return
+        except Exception as e:
+            ts = datetime.now(timezone.utc).isoformat()
+            yield _sse_event("error", {
+                "migration_id": migration_id,
+                "error": str(e),
+                "traceback": traceback.format_exc(),
+                "timestamp": ts,
+            })
+            return
+
+        # ── Emit final done event ──
+        yield _sse_event("stream_end", {
+            "migration_id": migration_id,
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+        })
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
+# ── Main entry point ──
+if __name__ == "__main__":
+    import uvicorn
+    uvicorn.run("server:app", host="0.0.0.0", port=8000, reload=False)
