@@ -68,9 +68,10 @@ def neo4j_health_check_node(state: FluxState) -> FluxState:
 # 1. AST / GRAPH CONTEXT NODE
 # ==========================================
 def ast_context_node(state: FluxState) -> FluxState:
-    migration_id    = state.get("migration_id", "unknown-migration")
-    file_path       = state.get("file_path")
-    target_method   = state.get("target_method")
+    migration_id     = state.get("migration_id", "unknown-migration")
+    graph_id         = state.get("graph_id")          # pre-built directory graph namespace
+    file_path        = state.get("file_path")
+    target_method    = state.get("target_method")
 
     if not file_path or not target_method:
         missing = [k for k, v in {"file_path": file_path, "target_method": target_method}.items() if not v]
@@ -81,11 +82,13 @@ def ast_context_node(state: FluxState) -> FluxState:
             "neo4j_context": None,
             "graph_context": "degraded",
         }
-    source_lang     = state.get("source_lang", "java")
-    source_framework = state.get("source_framework", "ofbiz")  # Phase 2: parametric framework
-    call_graph_csv  = state.get("call_graph_csv_path")          # Phase 4: OpenRewrite fast-path
+    source_lang      = state.get("source_lang", "java")
+    source_framework = state.get("source_framework", "ofbiz")
+    call_graph_csv   = state.get("call_graph_csv_path")
+    skip_ingestion   = bool(graph_id)  # pre-built graph → skip re-ingest
+    neo4j_id         = graph_id or migration_id
 
-    print(f"\n[Node] AST/Neo4j Context: Ingesting {target_method} via {source_lang} adapter (framework={source_framework})...")
+    print(f"\n[Node] AST/Neo4j Context: {'Querying pre-built graph' if skip_ingestion else 'Ingesting'} {target_method} via {source_lang} adapter (framework={source_framework})...")
 
     AdapterClass = SUPPORTED_SOURCE_LANGS.get(source_lang.lower())
     if not AdapterClass:
@@ -100,11 +103,12 @@ def ast_context_node(state: FluxState) -> FluxState:
     try:
         adapter = AdapterClass()
         context = adapter.ingest_and_get_context(
-            migration_id,
+            neo4j_id,
             file_path,
             target_method,
             source_framework=source_framework,
             call_graph_csv_path=call_graph_csv,
+            skip_ingestion=skip_ingestion,
         )
         return {"neo4j_context": context}
     except Exception as e:

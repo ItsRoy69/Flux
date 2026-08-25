@@ -80,6 +80,12 @@ app.add_middleware(
 
 
 # ── Request Schema ──
+class IngestDirectoryRequest(BaseModel):
+    files: list[dict]           # [{name: str, content: str}]
+    framework: str = "ofbiz"
+    graph_id: str | None = None # caller-supplied ID; generated if omitted
+
+
 class MigrateRequest(BaseModel):
     file_path: str = ""
     file_content: str | None = None  # raw Java/Groovy source sent directly from browser; takes priority over file_path
@@ -91,6 +97,7 @@ class MigrateRequest(BaseModel):
     call_graph_csv_path: str | None = None
     groq_api_key: str | None = None   # user-supplied key; overrides server GROQ_API_KEY
     llm_model: str | None = None      # user-selected model ID (e.g. "llama-3.3-70b-versatile")
+    graph_id: str | None = None       # pre-built directory graph; skips re-ingestion when set
 
 
 # ── Helpers ──
@@ -207,6 +214,63 @@ async def health():
     return {"status": "ok"}
 
 
+# ── Directory Ingest Endpoint ──
+@app.post("/api/ingest/directory")
+async def ingest_directory(request: IngestDirectoryRequest):
+    """
+    Pre-ingest a directory of Java/Groovy files into Neo4j under a shared graph_id.
+    Returns the graph_id for use in subsequent /api/migrate/stream calls.
+    """
+    graph_id = request.graph_id or f"graph-{uuid.uuid4().hex[:8]}"
+
+    loop = asyncio.get_running_loop()
+    _executor = ThreadPoolExecutor(max_workers=1)
+
+    def _ingest_all():
+        from parsers.ast_ingester import ingest_all_methods
+        total_methods = 0
+        files_ok = 0
+        files_skipped = 0
+        for file_info in request.files:
+            name = file_info.get("name", "file.java")
+            content = file_info.get("content", "")
+            if not content.strip():
+                files_skipped += 1
+                continue
+            ext = ".groovy" if name.lower().endswith(".groovy") else ".java"
+            fd, tmp_path = tempfile.mkstemp(suffix=ext, dir=_generated_dir)
+            try:
+                os.write(fd, content.encode("utf-8"))
+                os.close(fd)
+                count = ingest_all_methods(tmp_path, request.framework, graph_id)
+                total_methods += count
+                if count > 0:
+                    files_ok += 1
+                else:
+                    files_skipped += 1
+            except Exception as e:
+                print(f"[!] Ingest failed for {name}: {e}")
+                files_skipped += 1
+                try:
+                    os.close(fd)
+                except Exception:
+                    pass
+            finally:
+                try:
+                    os.unlink(tmp_path)
+                except OSError:
+                    pass
+        return files_ok, files_skipped, total_methods
+
+    files_ok, files_skipped, total_methods = await loop.run_in_executor(_executor, _ingest_all)
+    return {
+        "graph_id": graph_id,
+        "files_ingested": files_ok,
+        "files_skipped": files_skipped,
+        "methods_indexed": total_methods,
+    }
+
+
 # ── Migration Stream Endpoint ──
 @app.post("/api/migrate/stream")
 async def migrate_stream(request: MigrateRequest):
@@ -287,6 +351,7 @@ async def migrate_stream(request: MigrateRequest):
                 "call_graph_csv_path": request.call_graph_csv_path,
                 "groq_api_key": request.groq_api_key or None,
                 "llm_model": request.llm_model or None,
+                "graph_id": request.graph_id or None,
                 "test_payload": {},
                 "expected_legacy_output": {},
                 "formula_ir": None,

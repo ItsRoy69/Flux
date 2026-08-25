@@ -77,6 +77,7 @@ export interface MigrationOptions {
   fileName?: string;     // display name shown in the terminal
   groqApiKey?: string;   // user-supplied Groq API key (overrides server default)
   llmModel?: string;     // user-selected model ID
+  graphId?: string;      // pre-built directory graph_id; skips re-ingestion on server
 }
 
 interface MigrationContextValue {
@@ -163,6 +164,7 @@ export function MigrationProvider({ children }: { children: React.ReactNode }) {
               ...(options?.callGraphCsvPath ? { call_graph_csv_path: options.callGraphCsvPath } : {}),
               ...(options?.groqApiKey ? { groq_api_key: options.groqApiKey } : {}),
               ...(options?.llmModel ? { llm_model: options.llmModel } : {}),
+              ...(options?.graphId ? { graph_id: options.graphId } : {}),
             }),
             signal: controller.signal,
           });

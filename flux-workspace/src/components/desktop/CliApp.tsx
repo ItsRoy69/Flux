@@ -169,9 +169,22 @@ export function CliApp() {
     ]);
   }, [llmKey, llmModel]);
 
+  // ── Directory ingest state ──
+  const [ingestedGraph, setIngestedGraph] = useState<{ graphId: string; fileCount: number; methodCount: number } | null>(null);
+  const [ingesting, setIngesting] = useState(false);
+
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const dirInputRef = useRef<HTMLInputElement>(null);
+
+  // webkitdirectory is non-standard — set via ref
+  useEffect(() => {
+    if (dirInputRef.current) {
+      dirInputRef.current.setAttribute("webkitdirectory", "");
+      dirInputRef.current.setAttribute("multiple", "");
+    }
+  }, []);
 
   useEffect(() => {
     if (scrollRef.current) {
@@ -206,6 +219,65 @@ export function CliApp() {
       };
       reader.readAsText(file);
       e.target.value = "";
+    },
+    []
+  );
+
+  const handleDirChange = useCallback(
+    async (e: React.ChangeEvent<HTMLInputElement>) => {
+      const files = Array.from(e.target.files || []).filter(
+        (f) => f.name.endsWith(".java") || f.name.endsWith(".groovy")
+      );
+      e.target.value = "";
+      if (!files.length) {
+        setHistory((h) => [...h, <div key={`dir-empty-${h.length}`} style={{ color: C.red }}>No .java or .groovy files found in selected directory.</div>]);
+        return;
+      }
+
+      setIngesting(true);
+      setHistory((h) => [...h,
+        <div key={`dir-start-${h.length}`} style={{ color: C.dim }}>
+          Indexing {files.length} file{files.length !== 1 ? "s" : ""} into Neo4j graph...
+        </div>
+      ]);
+
+      // Read all files as text
+      const fileData: { name: string; content: string }[] = await Promise.all(
+        files.map((f) => new Promise<{ name: string; content: string }>((resolve) => {
+          const r = new FileReader();
+          r.onload = (ev) => resolve({ name: f.name, content: ev.target?.result as string || "" });
+          r.readAsText(f);
+        }))
+      );
+
+      try {
+        const apiBase = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:8000";
+        const resp = await fetch(`${apiBase}/api/ingest/directory`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ files: fileData, framework: "ofbiz" }),
+        });
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        const result = await resp.json();
+        setIngestedGraph({ graphId: result.graph_id, fileCount: result.files_ingested, methodCount: result.methods_indexed });
+        setHistory((h) => [...h,
+          <div key={`dir-ok-${h.length}`} style={{ color: C.green }}>
+            [✓] Graph built: <span className="font-semibold">{result.files_ingested}</span> files,{" "}
+            <span className="font-semibold">{result.methods_indexed}</span> methods indexed
+            <div style={{ color: C.dim }} className="text-[11px] mt-0.5">
+              graph_id: {result.graph_id} — now run: migrate &lt;methodName&gt;
+            </div>
+          </div>
+        ]);
+      } catch (err: any) {
+        setHistory((h) => [...h,
+          <div key={`dir-err-${h.length}`} style={{ color: C.red }}>
+            Ingest failed: {err?.message ?? String(err)}
+          </div>
+        ]);
+      } finally {
+        setIngesting(false);
+      }
     },
     []
   );
@@ -263,13 +335,15 @@ export function CliApp() {
             <div className="mb-2" style={{ color: C.dim, fontSize: "11px" }}>FILE COMMANDS</div>
             <div className="grid grid-cols-[220px_1fr] gap-x-4 gap-y-1 pl-2 mb-4">
               <span style={{ color: C.blue }}>upload</span>
-              <span style={{ color: C.dim }}>Open file picker to load a .java or .groovy file</span>
+              <span style={{ color: C.dim }}>Open file picker to load a single .java file</span>
               <span style={{ color: C.blue }}>load</span>
               <span style={{ color: C.dim }}>Alias for upload</span>
+              <span style={{ color: C.blue }}>ingest</span>
+              <span style={{ color: C.dim }}>Pick a directory — indexes all .java files into Neo4j graph</span>
               <span style={{ color: C.blue }}>status</span>
-              <span style={{ color: C.dim }}>Show currently loaded file</span>
+              <span style={{ color: C.dim }}>Show loaded file and active graph</span>
               <span style={{ color: C.blue }}>eject</span>
-              <span style={{ color: C.dim }}>Unload the current file</span>
+              <span style={{ color: C.dim }}>Unload file and clear graph</span>
             </div>
 
             <div className="mb-2" style={{ color: C.dim, fontSize: "11px" }}>MIGRATION COMMANDS</div>
@@ -305,21 +379,38 @@ export function CliApp() {
       // ── upload / load ──
       } else if (base === "upload" || base === "load") {
         fileInputRef.current?.click();
-        // response is handled by handleFileChange — nothing to push here
+        setHistory((h) => [...h, currentCmdNode]);
+        return;
+
+      // ── ingest (directory) ──
+      } else if (base === "ingest") {
+        dirInputRef.current?.click();
         setHistory((h) => [...h, currentCmdNode]);
         return;
 
       // ── status ──
       } else if (base === "status") {
-        responseNode = uploadedFile ? (
-          <div key="status" className="py-1 pl-2" style={{ color: C.text }}>
-            <span style={{ color: C.green }}>●</span>{" "}
-            <span className="font-semibold">{uploadedFile.name}</span>{" "}
-            <span style={{ color: C.dim }}>({(uploadedFile.content.length / 1024).toFixed(1)} KB) — ready to migrate</span>
-          </div>
-        ) : (
-          <div key="status" className="py-1 pl-2" style={{ color: C.dim }}>
-            No file loaded. Run <span style={{ color: C.cyan }}>upload</span> to load a .java file.
+        responseNode = (
+          <div key="status" className="py-1 pl-2 flex flex-col gap-1">
+            {uploadedFile ? (
+              <div style={{ color: C.text }}>
+                <span style={{ color: C.green }}>●</span>{" "}
+                <span className="font-semibold">{uploadedFile.name}</span>{" "}
+                <span style={{ color: C.dim }}>({(uploadedFile.content.length / 1024).toFixed(1)} KB) — ready to migrate</span>
+              </div>
+            ) : (
+              <div style={{ color: C.dim }}>No file loaded. Run <span style={{ color: C.cyan }}>upload</span>.</div>
+            )}
+            {ingestedGraph ? (
+              <div style={{ color: C.cyan }}>
+                <span style={{ color: C.green }}>◆</span>{" "}
+                Graph active: <span className="font-semibold">{ingestedGraph.fileCount} files</span>,{" "}
+                <span className="font-semibold">{ingestedGraph.methodCount} methods</span>{" "}
+                <span style={{ color: C.dim }}>(graph_id: {ingestedGraph.graphId})</span>
+              </div>
+            ) : (
+              <div style={{ color: C.dim }}>No graph. Run <span style={{ color: C.cyan }}>ingest</span> to index a directory.</div>
+            )}
           </div>
         );
 
@@ -331,21 +422,17 @@ export function CliApp() {
 
       // ── eject ──
       } else if (base === "eject") {
-        if (uploadedFile) {
-          const name = uploadedFile.name;
-          setUploadedFile(null);
-          responseNode = (
-            <div key="eject" className="py-1 pl-2" style={{ color: C.dim }}>
-              Unloaded: {name}
-            </div>
-          );
-        } else {
-          responseNode = (
-            <div key="eject" className="py-1 pl-2" style={{ color: C.dim }}>
-              No file loaded.
-            </div>
-          );
-        }
+        const hadFile = !!uploadedFile;
+        const hadGraph = !!ingestedGraph;
+        setUploadedFile(null);
+        setIngestedGraph(null);
+        responseNode = (
+          <div key="eject" className="py-1 pl-2" style={{ color: C.dim }}>
+            {hadFile ? `Unloaded: ${uploadedFile!.name}. ` : ""}
+            {hadGraph ? "Graph cleared." : ""}
+            {!hadFile && !hadGraph ? "Nothing to eject." : ""}
+          </div>
+        );
 
       // ── migrate ──
       } else if ((base === "flux" && parts[1] === "migrate") || base === "migrate") {
@@ -408,6 +495,7 @@ export function CliApp() {
             : {}),
           ...(activeKey ? { groqApiKey: activeKey } : {}),
           ...(activeModel ? { llmModel: activeModel } : {}),
+          ...(ingestedGraph ? { graphId: ingestedGraph.graphId } : {}),
         };
         startMigration(file, method, Object.keys(opts).length ? opts : undefined);
 
@@ -429,7 +517,7 @@ export function CliApp() {
         return next;
       });
     },
-    [input, startMigration, history, uploadedFile, llmKey, llmModel]
+    [input, startMigration, history, uploadedFile, llmKey, llmModel, ingestedGraph]
   );
 
   return (
@@ -453,6 +541,14 @@ export function CliApp() {
         accept=".java,.groovy"
         className="hidden"
         onChange={handleFileChange}
+      />
+      {/* Hidden directory input — triggered by the `ingest` command */}
+      <input
+        ref={dirInputRef}
+        type="file"
+        accept=".java,.groovy"
+        className="hidden"
+        onChange={handleDirChange}
       />
 
       {/* Settings modal */}
@@ -669,7 +765,15 @@ export function CliApp() {
 
         {/* Prompt line */}
         <div className="flex items-center mt-4 mb-2">
-          {state.status === "running" ? (
+          {ingesting ? (
+            <div className="flex items-center gap-3">
+              <div
+                className="w-4 h-4 border-2 border-t-transparent rounded-full animate-spin"
+                style={{ borderColor: C.cyan, borderTopColor: "transparent" }}
+              />
+              <span style={{ color: C.cyan }} className="font-medium">Indexing directory into Neo4j...</span>
+            </div>
+          ) : state.status === "running" ? (
             <div className="flex items-center gap-3">
               <div
                 className="w-4 h-4 border-2 border-t-transparent rounded-full animate-spin"

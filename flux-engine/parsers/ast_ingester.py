@@ -170,6 +170,62 @@ def process_java_file_to_neo4j(file_path, framework, target_method, migration_id
 
     ingester.close()
 
+
+def ingest_all_methods(file_path: str, framework: str, migration_id: str) -> int:
+    """
+    Ingest ALL methods from a Java file into Neo4j under migration_id.
+    Used for directory-level pre-ingestion. Returns number of methods processed.
+    """
+    try:
+        rules = load_framework_rules(framework)
+    except Exception:
+        rules = {}
+
+    try:
+        with open(file_path, "r", encoding="utf-8", errors="replace") as f:
+            java_code = f.read()
+    except Exception:
+        return 0
+
+    try:
+        tree = javalang.parse.parse(java_code)
+    except Exception:
+        return 0
+
+    uri      = os.getenv("NEO4J_URI",      "bolt://localhost:7687")
+    user     = os.getenv("NEO4J_USERNAME",     "neo4j")
+    password = os.environ.get("NEO4J_PASSWORD", "")
+    ingester = GraphIngester(uri, user, password)
+
+    excluded_methods = {"add", "subtract", "multiply", "divide", "compareTo",
+                        "equals", "toString", "hashCode", "length", "size",
+                        "get", "set", "put", "contains", "isEmpty", "print", "println"}
+    count = 0
+    try:
+        for _, node in tree.filter(javalang.tree.MethodDeclaration):
+            method_name = node.name
+            ingester.ensure_method_node(method_name, migration_id)
+
+            for _, invoc in node.filter(javalang.tree.MethodInvocation):
+                if not invoc.qualifier or invoc.qualifier == "this":
+                    called = invoc.member
+                    if called not in excluded_methods and called != method_name:
+                        ingester.create_method_call(method_name, called, migration_id)
+
+                for pattern in rules.get("database", {}).get("read_patterns", []):
+                    if pattern["type"] == "method_chain":
+                        if invoc.qualifier == pattern.get("qualifier") and invoc.member in pattern.get("methods", []):
+                            if invoc.arguments and isinstance(invoc.arguments[0], javalang.tree.Literal):
+                                lit_val = invoc.arguments[0].value
+                                if lit_val.startswith('"') and lit_val.endswith('"'):
+                                    ingester.create_interaction(method_name, lit_val.strip('"'), "READ", migration_id)
+            count += 1
+    finally:
+        ingester.close()
+
+    return count
+
+
 # Test block for local execution
 def ingest_and_get_context(migration_id: str, file_path: str, target_method: str, framework: str = "ofbiz") -> dict:
     """

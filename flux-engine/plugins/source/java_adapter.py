@@ -28,6 +28,7 @@ class JavaSourceAdapter:
         target_method: str,
         source_framework: str = "ofbiz",
         call_graph_csv_path: str = None,
+        skip_ingestion: bool = False,
     ) -> dict:
         """
         Parses the Java source, ingests into Neo4j, returns AST context dict.
@@ -47,6 +48,16 @@ class JavaSourceAdapter:
             Optional path to an OpenRewrite CallGraph.csv.  When provided,
             the CSV fast-path is used instead of javalang.
         """
+        # ----------------------------------------------------------------
+        # PRE-BUILT GRAPH: skip ingestion, query existing graph_id namespace
+        # ----------------------------------------------------------------
+        if skip_ingestion:
+            print(f"[*] Using pre-built graph (graph_id={migration_id}) — skipping ingestion...")
+            try:
+                return self._query_neo4j_optional(migration_id, target_method)
+            except Exception as e:
+                print(f"[!] Pre-built graph query failed: {e}. Falling through to normal ingestion.")
+
         # ----------------------------------------------------------------
         # FAST-PATH: OpenRewrite CSV is available
         # ----------------------------------------------------------------
@@ -91,6 +102,44 @@ class JavaSourceAdapter:
                 "edges": [],
                 "graph_context": f"degraded (Neo4j query failed: {neo_query_err})",
             }
+
+    # ------------------------------------------------------------------
+    # PRIVATE: OPTIONAL MATCH query (for pre-built graphs, always returns source node)
+    # ------------------------------------------------------------------
+    def _query_neo4j_optional(self, migration_id: str, target_method: str) -> dict:
+        uri      = os.getenv("NEO4J_URI",      "bolt://localhost:7687")
+        user     = os.getenv("NEO4J_USERNAME",     "neo4j")
+        password = os.getenv("NEO4J_PASSWORD", "")
+        nodes, edges = [], []
+        driver = GraphDatabase.driver(uri, auth=(user, password))
+        try:
+            with driver.session() as session:
+                query = """
+                MATCH (s:Service {name: $method, migration_id: $mid})
+                OPTIONAL MATCH (s)-[r]->(target)
+                RETURN s.name AS source_name, labels(s)[0] AS source_label,
+                       type(r) AS rel_type, r.action AS action,
+                       target.name AS target_name,
+                       CASE WHEN target IS NOT NULL THEN labels(target)[0] ELSE null END AS target_label
+                """
+                results = session.run(query, method=target_method, mid=migration_id)
+                nodes_set = set()
+                for record in results:
+                    src = record["source_name"]
+                    tgt = record["target_name"]
+                    rel = record["rel_type"]
+                    if src and src not in nodes_set:
+                        nodes.append({"id": src, "label": record["source_label"] or "Service"})
+                        nodes_set.add(src)
+                    if tgt and tgt not in nodes_set:
+                        nodes.append({"id": tgt, "label": record["target_label"] or "Service"})
+                        nodes_set.add(tgt)
+                    if tgt and rel:
+                        edges.append({"source": src, "target": tgt, "label": rel, "action": record["action"]})
+        finally:
+            driver.close()
+        print(f"[+] Pre-built graph query: {len(nodes)} nodes, {len(edges)} edges for '{target_method}'.")
+        return {"migration_id": migration_id, "nodes": nodes, "edges": edges}
 
     # ------------------------------------------------------------------
     # PRIVATE: OpenRewrite CSV ingestion
