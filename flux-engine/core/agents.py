@@ -400,7 +400,7 @@ def architecture_node(state: FluxState) -> FluxState:
       The square brackets are mandatory when a start value is provided.
     - FORMULA COMPLETENESS RULE: If the business logic contains a formula or multiple output components, use every required component in the final calculation. Do not return one component as the grand total.
     - RESPONSE CONTRACT RULE: Return all output fields described by the business logic, using stable snake_case names. Preserve every component even when its value is zero.
-    - PRIMITIVE WRAPPING RULE (CRITICAL): If the original Java method returns a primitive or String (e.g. String, int, boolean, double), your Python function MUST still return a dict. Use the exact output field name(s) defined in the Abstract Business Logic JSON below — NEVER return a bare string, int, or bool. If no output field name is specified in the schema, use the key "result".
+    - PRIMITIVE WRAPPING RULE (CRITICAL): If the original Java method returns a primitive or String (e.g. String, int, boolean, double), your Python function MUST still return a dict. The required dict key name IS the left-hand variable name in the IR Formula (e.g. if the IR says `character = ...`, return `dict(character=value)`). NEVER return a bare string, int, or bool. If the IR has no formula, use the field name from the output schema; as last resort use key "result".
     - TDD DEBUGGING RULE: If you are retrying because a previous attempt failed validation, look extremely closely at the `validation_feedback`. The feedback will now include the exact `Input Payload` that caused the failure, the legacy `Expected Trace` (intermediate math steps), and the specific `Differences`. Use this concrete data to trace your code's execution, identify exactly why your logic calculated the wrong value for that payload, and fix the bug in your next version.
     {{framework_specific_rules}}
     {{golden_contract_section}}
@@ -424,8 +424,19 @@ def architecture_node(state: FluxState) -> FluxState:
     """)
     
     chain = prompt | _make_llm(state.get("groq_api_key"), state.get("llm_model"))
+
+    # Sanitize logic_json: replace curly/smart quotes with straight equivalents
+    # so the LLM doesn't copy them into Python string literals (invalid syntax)
+    raw_logic = state.get("logic_json") or ""
+    logic_json_clean = (
+        raw_logic
+        .replace("‘", "'").replace("’", "'")   # left/right single curly quotes
+        .replace("“", '"').replace("”", '"')   # left/right double curly quotes
+        .replace("′", "'")                          # prime (used as apostrophe)
+    )
+
     invoke_vars: dict = {
-        "logic_json": state["logic_json"],
+        "logic_json": logic_json_clean,
         "feedback_section": feedback_section,
         "deps_str": deps_str,
     }
