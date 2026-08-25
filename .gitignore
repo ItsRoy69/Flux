@@ -83,6 +83,13 @@ desktop.ini
 # Vendor / third-party source trees
 ofbiz-framework/
 
+# Removed directories (keep untracked locally)
+ATM-Simulator-System/
+migration-workspace/
+docs/
+scripts/
+dashboard/
+
 # Generated migration output
 modern-invoices/
 flux-engine/generated/
