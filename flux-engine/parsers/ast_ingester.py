@@ -174,7 +174,8 @@ def process_java_file_to_neo4j(file_path, framework, target_method, migration_id
 def ingest_all_methods(file_path: str, framework: str, migration_id: str) -> int:
     """
     Ingest ALL methods from a Java file into Neo4j under migration_id.
-    Used for directory-level pre-ingestion. Returns number of methods processed.
+    Uses a single batched transaction per file to minimise round-trips.
+    Returns number of methods processed.
     """
     try:
         rules = load_framework_rules(framework)
@@ -192,34 +193,63 @@ def ingest_all_methods(file_path: str, framework: str, migration_id: str) -> int
     except Exception:
         return 0
 
-    uri      = os.getenv("NEO4J_URI",      "bolt://localhost:7687")
-    user     = os.getenv("NEO4J_USERNAME",     "neo4j")
-    password = os.environ.get("NEO4J_PASSWORD", "")
-    ingester = GraphIngester(uri, user, password)
-
     excluded_methods = {"add", "subtract", "multiply", "divide", "compareTo",
                         "equals", "toString", "hashCode", "length", "size",
                         "get", "set", "put", "contains", "isEmpty", "print", "println"}
+
+    # Collect nodes/edges in-memory first — zero Neo4j calls during parsing
+    nodes: set = set()
+    call_edges: list = []
+    db_edges: list = []
     count = 0
+
+    for _, node in tree.filter(javalang.tree.MethodDeclaration):
+        method_name = node.name
+        nodes.add(method_name)
+        count += 1
+
+        for _, invoc in node.filter(javalang.tree.MethodInvocation):
+            if not invoc.qualifier or invoc.qualifier == "this":
+                called = invoc.member
+                if called not in excluded_methods and called != method_name:
+                    call_edges.append((method_name, called))
+
+            for pattern in rules.get("database", {}).get("read_patterns", []):
+                if pattern["type"] == "method_chain":
+                    if invoc.qualifier == pattern.get("qualifier") and invoc.member in pattern.get("methods", []):
+                        if invoc.arguments and isinstance(invoc.arguments[0], javalang.tree.Literal):
+                            lit_val = invoc.arguments[0].value
+                            if lit_val.startswith('"') and lit_val.endswith('"'):
+                                db_edges.append((method_name, lit_val.strip('"')))
+
+    if not count:
+        return 0
+
+    # One driver, one session, one transaction — all writes batched
+    uri      = os.getenv("NEO4J_URI",      "bolt://localhost:7687")
+    user     = os.getenv("NEO4J_USERNAME", "neo4j")
+    password = os.environ.get("NEO4J_PASSWORD", "")
+    ingester = GraphIngester(uri, user, password)
     try:
-        for _, node in tree.filter(javalang.tree.MethodDeclaration):
-            method_name = node.name
-            ingester.ensure_method_node(method_name, migration_id)
-
-            for _, invoc in node.filter(javalang.tree.MethodInvocation):
-                if not invoc.qualifier or invoc.qualifier == "this":
-                    called = invoc.member
-                    if called not in excluded_methods and called != method_name:
-                        ingester.create_method_call(method_name, called, migration_id)
-
-                for pattern in rules.get("database", {}).get("read_patterns", []):
-                    if pattern["type"] == "method_chain":
-                        if invoc.qualifier == pattern.get("qualifier") and invoc.member in pattern.get("methods", []):
-                            if invoc.arguments and isinstance(invoc.arguments[0], javalang.tree.Literal):
-                                lit_val = invoc.arguments[0].value
-                                if lit_val.startswith('"') and lit_val.endswith('"'):
-                                    ingester.create_interaction(method_name, lit_val.strip('"'), "READ", migration_id)
-            count += 1
+        with ingester.driver.session() as session:
+            def _batch(tx):
+                for name in nodes:
+                    tx.run("MERGE (s:Service {name: $n, migration_id: $mid})", n=name, mid=migration_id)
+                for (src, tgt) in call_edges:
+                    tx.run(
+                        "MERGE (s:Service {name: $s, migration_id: $mid})"
+                        " MERGE (t:Service {name: $t, migration_id: $mid})"
+                        " MERGE (s)-[:CALLS {migration_id: $mid}]->(t)",
+                        s=src, t=tgt, mid=migration_id,
+                    )
+                for (src, tbl) in db_edges:
+                    tx.run(
+                        "MERGE (s:Service {name: $s, migration_id: $mid})"
+                        " MERGE (db:DatabaseTable {name: $tbl})"
+                        " MERGE (s)-[:INTERACTS_WITH {action: 'READ', migration_id: $mid}]->(db)",
+                        s=src, tbl=tbl, mid=migration_id,
+                    )
+            session.execute_write(_batch)
     finally:
         ingester.close()
 

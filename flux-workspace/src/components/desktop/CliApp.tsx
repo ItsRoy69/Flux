@@ -250,13 +250,17 @@ export function CliApp() {
         }))
       );
 
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 120_000);
       try {
         const apiBase = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:8000";
         const resp = await fetch(`${apiBase}/api/ingest/directory`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ files: fileData, framework: "ofbiz" }),
+          signal: controller.signal,
         });
+        clearTimeout(timeoutId);
         if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
         const result = await resp.json();
         setIngestedGraph({ graphId: result.graph_id, fileCount: result.files_ingested, methodCount: result.methods_indexed });
@@ -270,10 +274,13 @@ export function CliApp() {
           </div>
         ]);
       } catch (err: any) {
+        clearTimeout(timeoutId);
+        const isTimeout = err?.name === "AbortError";
+        const msg = isTimeout
+          ? "Ingest timed out — server may be cold-starting. Wait 30s and run `ingest` again."
+          : `Ingest failed: ${err?.message ?? String(err)}`;
         setHistory((h) => [...h,
-          <div key={`dir-err-${h.length}`} style={{ color: C.red }}>
-            Ingest failed: {err?.message ?? String(err)}
-          </div>
+          <div key={`dir-err-${h.length}`} style={{ color: C.red }}>{msg}</div>
         ]);
       } finally {
         setIngesting(false);

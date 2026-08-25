@@ -228,6 +228,7 @@ async def ingest_directory(request: IngestDirectoryRequest):
 
     def _ingest_all():
         from parsers.ast_ingester import ingest_all_methods
+        os.makedirs(_generated_dir, exist_ok=True)
         total_methods = 0
         files_ok = 0
         files_skipped = 0
@@ -238,8 +239,9 @@ async def ingest_directory(request: IngestDirectoryRequest):
                 files_skipped += 1
                 continue
             ext = ".groovy" if name.lower().endswith(".groovy") else ".java"
-            fd, tmp_path = tempfile.mkstemp(suffix=ext, dir=_generated_dir)
+            tmp_path = None
             try:
+                fd, tmp_path = tempfile.mkstemp(suffix=ext, dir=_generated_dir)
                 os.write(fd, content.encode("utf-8"))
                 os.close(fd)
                 count = ingest_all_methods(tmp_path, request.framework, graph_id)
@@ -251,15 +253,12 @@ async def ingest_directory(request: IngestDirectoryRequest):
             except Exception as e:
                 print(f"[!] Ingest failed for {name}: {e}")
                 files_skipped += 1
-                try:
-                    os.close(fd)
-                except Exception:
-                    pass
             finally:
-                try:
-                    os.unlink(tmp_path)
-                except OSError:
-                    pass
+                if tmp_path:
+                    try:
+                        os.unlink(tmp_path)
+                    except OSError:
+                        pass
         return files_ok, files_skipped, total_methods
 
     files_ok, files_skipped, total_methods = await loop.run_in_executor(_executor, _ingest_all)
