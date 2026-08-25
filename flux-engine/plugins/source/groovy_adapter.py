@@ -3,7 +3,14 @@ import subprocess
 import json
 
 class GroovySourceAdapter:
-    def ingest_and_get_context(self, migration_id: str, file_path: str, target_method: str) -> dict:
+    def ingest_and_get_context(
+        self,
+        migration_id: str,
+        file_path: str,
+        target_method: str,
+        source_framework: str = "groovy",
+        call_graph_csv_path: str = None,
+    ) -> dict:
         """
         Parses the Groovy file using a Groovy AST bridge, extracts dependencies,
         and returns a simulated AST context dictionary.

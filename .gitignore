@@ -96,6 +96,10 @@ forensic_output.json
 plugins/target.zip
 plugins/source.zip
 
+# Un-ignore flux-engine plugin directories (caught by **/target/ above)
+!flux-engine/plugins/target/
+!flux-engine/plugins/source/
+
 # OS / JVM
 *.class
 *.jar

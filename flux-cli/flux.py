@@ -787,7 +787,11 @@ def batch(args):
         }
         
         _print(f"[dim]Migrating {target_method} from {file_path}[/dim]")
-        
+
+        with open(file_path, "r", encoding="utf-8") as _f:
+            _full_java = _f.read()
+        initial_state["java_code"] = extract_java_method(_full_java, target_method)
+
         try:
             # 3. Invoke pipeline
             final_state = flux_pipeline.invoke(initial_state)

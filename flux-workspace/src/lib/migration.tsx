@@ -256,11 +256,20 @@ export function MigrationProvider({ children }: { children: React.ReactNode }) {
                     currentNode: "done",
                   }));
                   addEvent("migration_completed", undefined, payload);
+                } else if (eventType === "migration_failed") {
+                  setState((prev) => ({
+                    ...prev,
+                    status: "failed",
+                    error: (payload.error as string) || "Migration validation failed",
+                    currentNode: "done",
+                  }));
+                  addEvent("migration_failed", undefined, payload);
                 } else if (eventType === "error") {
                   setState((prev) => ({
                     ...prev,
                     status: "failed",
-                    error: payload.error || "Unknown pipeline error",
+                    error: (payload.error as string) || "Unknown pipeline error",
+                    currentNode: "done",
                   }));
                   addEvent("error", undefined, payload);
                 } else if (eventType === "stream_end") {
@@ -269,6 +278,9 @@ export function MigrationProvider({ children }: { children: React.ReactNode }) {
                   setState((prev) => ({
                     ...prev,
                     status: prev.status === "running" ? "failed" : prev.status,
+                    error: prev.status === "running"
+                      ? (prev.error ?? "Pipeline ended without completing. Check Neo4j connection.")
+                      : prev.error,
                     currentNode: "done",
                   }));
                   addEvent("stream_end", undefined, payload);

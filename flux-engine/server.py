@@ -5,6 +5,7 @@ Exposes the existing flux_pipeline via Server-Sent Events so the
 Sandbox frontend can stream real migration progress without any mock data.
 """
 
+import asyncio
 import os
 import sys
 import json
@@ -12,6 +13,7 @@ import uuid
 import re
 import time
 import traceback
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 
 from fastapi import FastAPI
@@ -170,7 +172,7 @@ async def migrate_stream(request: MigrateRequest):
     Uses the existing flux_pipeline.stream() from LangGraph.
     """
 
-    def event_generator():
+    async def event_generator():
         migration_id = f"mig-{uuid.uuid4().hex[:8]}"
         now = datetime.now(timezone.utc).isoformat()
 
@@ -231,11 +233,41 @@ async def migrate_stream(request: MigrateRequest):
             "timestamp": now,
         })
 
-        # ── Stream the REAL pipeline ──
-        # NOTE: Full SSE timeout detection is not implemented; heartbeats keep the connection alive.
+        # ── Stream the REAL pipeline (runs in a thread to avoid blocking the event loop) ──
+        loop = asyncio.get_running_loop()
+        queue: asyncio.Queue = asyncio.Queue()
+
+        def _run_pipeline():
+            try:
+                for chunk in flux_pipeline.stream(initial_state):
+                    loop.call_soon_threadsafe(queue.put_nowait, ("chunk", chunk))
+            except Exception as exc:
+                loop.call_soon_threadsafe(queue.put_nowait, ("error", exc))
+            finally:
+                loop.call_soon_threadsafe(queue.put_nowait, ("done", None))
+
+        _executor = ThreadPoolExecutor(max_workers=1)
+        loop.run_in_executor(_executor, _run_pipeline)
+
         last_heartbeat = time.monotonic()
+        _validation_passed: bool | None = None
+        _last_parity_report = None
+        _wrapper_done = False
         try:
-            for chunk in flux_pipeline.stream(initial_state):
+            while True:
+                kind, item = await queue.get()
+                if kind == "done":
+                    break
+                if kind == "error":
+                    ts = datetime.now(timezone.utc).isoformat()
+                    yield _sse_event("error", {
+                        "migration_id": migration_id,
+                        "error": str(item),
+                        "traceback": traceback.format_exc(),
+                        "timestamp": ts,
+                    })
+                    return
+                chunk = item
                 ts = datetime.now(timezone.utc).isoformat()
 
                 # LangGraph stream v1 yields dict of {node_name: state_update}
@@ -254,22 +286,34 @@ async def migrate_stream(request: MigrateRequest):
                         yield ": heartbeat\n\n"
                         last_heartbeat = now_mono
 
-                    # Check for terminal conditions in the state update
+                    # Track validation result — emit terminal events only after wrapper runs
                     if state_update.get("validation_passed") is True:
-                        yield _sse_event("migration_completed", {
-                            "migration_id": migration_id,
-                            "timestamp": ts,
-                            "validation_passed": True,
-                            "parity_report": state_update.get("parity_report"),
-                        })
+                        _validation_passed = True
+                        _last_parity_report = state_update.get("parity_report")
                     elif state_update.get("validation_passed") is False:
+                        _validation_passed = False
+                        ts2 = datetime.now(timezone.utc).isoformat()
                         yield _sse_event("migration_failed", {
                             "migration_id": migration_id,
-                            "timestamp": ts,
+                            "timestamp": ts2,
                             "validation_passed": False,
-                            "error": state_update.get("parity_report") or "Validation failed",
+                            "error": state_update.get("validation_feedback") or "Validation failed",
                             "parity_report": state_update.get("parity_report"),
                         })
+
+                    if node_name == "wrapper":
+                        _wrapper_done = True
+
+                    # Emit migration_completed only after wrapper node confirms output exists
+                    if _validation_passed and _wrapper_done:
+                        ts2 = datetime.now(timezone.utc).isoformat()
+                        yield _sse_event("migration_completed", {
+                            "migration_id": migration_id,
+                            "timestamp": ts2,
+                            "validation_passed": True,
+                            "parity_report": _last_parity_report,
+                        })
+                        _wrapper_done = False  # prevent double-emit if stream continues
 
         except (KeyboardInterrupt, SystemExit):
             raise

@@ -109,6 +109,14 @@ function formatEvent(evt: MigrationEvent): { color: string; title: string; lines
       lines: [`Workflow completed without errors.`],
     };
   }
+  if (evt.event === "migration_failed") {
+    const d = evt.data as Record<string, unknown>;
+    return {
+      color: C.red,
+      title: "MIGRATION_FAILED",
+      lines: [`${d.error ?? "Validation failed"}`],
+    };
+  }
   if (evt.event === "error") {
     return {
       color: C.red,
