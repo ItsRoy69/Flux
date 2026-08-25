@@ -1,6 +1,7 @@
 import os
 import re
 import json
+import hashlib
 import threading
 from langchain_groq import ChatGroq
 from langchain_core.prompts import PromptTemplate
@@ -12,64 +13,47 @@ load_dotenv()
 from langchain_openai import ChatOpenAI
 
 
-def _pick_groq_model() -> str:
-    """Return the best available Groq model for this API key."""
-    _preferred = [
-        "llama-3.3-70b-versatile",
-        "llama-3.1-70b-versatile",
-        "meta-llama/llama-4-maverick-17b-128e-instruct",
-        "meta-llama/llama-4-scout-17b-16e-instruct",
-        "llama3-70b-8192",
-        "mixtral-8x7b-32768",
-        "gemma2-9b-it",
-        "llama-3.1-8b-instant",
-    ]
-    # Guard models and speech models can't do chat completions — skip them
-    _skip_patterns = ("prompt-guard", "whisper", "orpheus", "safeguard")
+_GROQ_PREFERRED = [
+    "llama-3.3-70b-versatile",
+    "llama-3.1-70b-versatile",
+    "meta-llama/llama-4-maverick-17b-128e-instruct",
+    "meta-llama/llama-4-scout-17b-16e-instruct",
+    "llama3-70b-8192",
+    "mixtral-8x7b-32768",
+    "gemma2-9b-it",
+    "llama-3.1-8b-instant",
+]
+_GROQ_SKIP = ("prompt-guard", "whisper", "orpheus", "safeguard")
+
+# Cache discovered model per API key (keyed by first-8 chars of sha256 to avoid storing keys)
+_groq_model_cache: dict[str, str] = {}
+_groq_cache_lock = threading.Lock()
+
+
+def _pick_groq_model(api_key: str | None = None) -> str:
+    """Return the best available Groq model for the given API key, with per-key caching."""
+    cache_key = hashlib.sha256((api_key or "").encode()).hexdigest()[:16]
+    with _groq_cache_lock:
+        if cache_key in _groq_model_cache:
+            return _groq_model_cache[cache_key]
 
     try:
         from groq import Groq as _Groq
-        available = {m.id for m in _Groq().models.list().data}
-        chat_models = {m for m in available if not any(p in m for p in _skip_patterns)}
+        client = _Groq(api_key=api_key) if api_key else _Groq()
+        available = {m.id for m in client.models.list().data}
+        chat_models = {m for m in available if not any(p in m for p in _GROQ_SKIP)}
         print(f"[Groq] Available chat models: {sorted(chat_models)}")
-        for m in _preferred:
-            if m in chat_models:
-                print(f"[Groq] Selected model: {m}")
-                return m
-        fallback = next(iter(chat_models), next(iter(available)))
-        print(f"[Groq] No preferred model found, using: {fallback}")
-        return fallback
+        chosen = next((m for m in _GROQ_PREFERRED if m in chat_models), None)
+        if not chosen:
+            chosen = next(iter(chat_models), next(iter(available), "llama-3.1-8b-instant"))
+        print(f"[Groq] Selected model: {chosen}")
     except Exception as e:
-        print(f"[Groq] Model discovery failed ({e}), defaulting to llama-3.1-8b-instant")
-        return "llama-3.1-8b-instant"
+        chosen = "llama-3.1-8b-instant"
+        print(f"[Groq] Model discovery failed ({e}), defaulting to {chosen}")
 
-
-# Lazy singleton — defers HTTP model-discovery call until first migration invocation
-_llm_instance = None
-_llm_lock = threading.Lock()
-_discovered_model: str | None = None  # cached result of _pick_groq_model()
-
-def _get_llm():
-    global _llm_instance, _discovered_model
-    if _llm_instance is None:
-        with _llm_lock:
-            if _llm_instance is None:
-                _discovered_model = _pick_groq_model()
-                primary = ChatGroq(model=_discovered_model, temperature=0.1)
-                if os.getenv("CEREBRAS_API_KEY"):
-                    fallback = ChatOpenAI(
-                        model="llama3.1-70b",
-                        api_key=os.getenv("CEREBRAS_API_KEY"),
-                        base_url="https://api.cerebras.ai/v1",
-                        temperature=0.1,
-                    )
-                    _llm_instance = primary.with_fallbacks([fallback])
-                else:
-                    _llm_instance = primary
-    return _llm_instance
-
-# Public alias — callers that do `from core.agents import get_llm` get the lazy singleton
-get_llm = _get_llm
+    with _groq_cache_lock:
+        _groq_model_cache[cache_key] = chosen
+    return chosen
 
 _PROVIDERS = ("groq", "anthropic", "openai", "mistral", "deepseek")
 
@@ -104,7 +88,9 @@ def _make_llm(api_key: str | None = None, model: str | None = None, provider: st
     p = (provider or "groq").lower()
     m = _resolve_model(model, p)
     if p == "groq":
-        return ChatGroq(model=m or _discovered_model or "llama-3.3-70b-versatile", temperature=0.1, api_key=api_key)
+        # If user didn't specify a model, discover the best one available for their key
+        groq_model = m if m else _pick_groq_model(api_key)
+        return ChatGroq(model=groq_model, temperature=0.1, api_key=api_key)
     elif p == "anthropic":
         from langchain_anthropic import ChatAnthropic
         return ChatAnthropic(model=m, temperature=0.1, api_key=api_key)
