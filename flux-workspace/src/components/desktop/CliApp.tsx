@@ -103,17 +103,29 @@ function formatEvent(evt: MigrationEvent): { color: string; title: string; lines
     };
   }
   if (evt.event === "migration_completed") {
-    return { color: C.green, title: "SUCCESS", lines: [`Workflow completed without errors.`] };
+    return { color: C.green, title: "SUCCESS", lines: [`Migration passed all validation tiers. Type bundle to download generated files.`] };
   }
   if (evt.event === "migration_failed") {
     const d = evt.data as Record<string, unknown>;
-    return { color: C.red, title: "MIGRATION_FAILED", lines: [`${d.error ?? "Validation failed"}`] };
+    const raw = String(d.error ?? "Validation failed");
+    // Make common failure messages human-readable
+    const friendly = raw
+      .replace(/T1 Formula Completeness FAIL — Missing required fields in response: /, "Output is missing required field(s): ")
+      .replace(/Candidate source failed to execute: /, "Generated code has a syntax/runtime error: ")
+      .replace(/Method '(.+)' not found in graph '.+'/, "Method '$1' is not in the active graph. Run methods to see what's available.")
+      .replace(/0\/1 tiers passed\s*\(baseline: provisional\)/, "Output didn't match expected values. Retrying with updated logic…");
+    return { color: C.red, title: "MIGRATION_FAILED", lines: [friendly] };
   }
   if (evt.event === "error") {
+    const raw = String((evt.data as any)?.error ?? "Unknown error");
+    const friendly = raw
+      .replace(/Neo4j is unreachable.*/, "Cannot reach Neo4j. Check your connection and restart the engine.")
+      .replace(/GROQ_API_KEY.*not set.*/, "No Groq API key found. Type settings to add your key.")
+      .replace(/Method '(.+)' not found in .+\. Run `methods`.*/, "Method '$1' not found. Type methods to see available methods.");
     return {
       color: C.red,
-      title: "FATAL_ERROR",
-      lines: [`${(evt.data as any)?.error ?? "Unknown execution error"}`],
+      title: "ERROR",
+      lines: [friendly],
     };
   }
   if (evt.event === "stream_end") {
@@ -179,6 +191,26 @@ export function CliApp() {
         });
       }
 
+      // Show download hint when a migration completes and no more in queue
+      if (state.status === "completed" && state.migrationId) {
+        const mid = state.migrationId;
+        setBatchQueue((q) => {
+          if (q.length === 0) {
+            // Single migration OR last in batch — show bundle prompt
+            setHistory((h) => [
+              ...h,
+              <div key={`dl-${mid}`} className="mt-2 pl-2 py-1.5 rounded text-[12px]" style={{ background: "rgba(0,229,255,0.05)", border: "1px solid rgba(0,229,255,0.15)" }}>
+                <span style={{ color: C.green }}>✓ Done.</span>{" "}
+                <span style={{ color: C.dim }}>Type </span>
+                <span style={{ color: C.cyan }}>bundle</span>
+                <span style={{ color: C.dim }}> to download all generated files as a zip.</span>
+              </div>,
+            ]);
+          }
+          return q;
+        });
+      }
+
       // Advance batch queue
       setBatchQueue((q) => {
         if (!q.length) return q;
@@ -188,6 +220,26 @@ export function CliApp() {
         const total = batchTotalRef.current;
         const prevMethod = state.targetMethod ?? "?";
         const icon = state.status === "completed" ? "✓" : "✗";
+        if (rest.length === 0) {
+          // Last method — batch complete
+          setHistory((h) => [
+            ...h,
+            <div key={`bp-${done}`} className="pl-2 text-[12px] font-mono" style={{ color: C.dim }}>
+              [{done}/{total}]{" "}
+              <span style={{ color: state.status === "completed" ? C.green : C.red }}>{icon}</span>{" "}
+              {prevMethod}
+            </div>,
+            <div key={`batch-done`} className="mt-2 pl-2 py-1.5 rounded text-[12px]" style={{ background: "rgba(0,229,255,0.05)", border: "1px solid rgba(0,229,255,0.15)" }}>
+              <span style={{ color: C.green }}>Batch complete — {total} methods processed.</span>{" "}
+              <span style={{ color: C.dim }}>Type </span>
+              <span style={{ color: C.cyan }}>bundle</span>
+              <span style={{ color: C.dim }}> to download all generated files as a zip.</span>
+            </div>,
+          ]);
+          batchTotalRef.current = 0;
+          batchDoneRef.current  = 0;
+          return rest;
+        }
         setHistory((h) => [
           ...h,
           <div key={`bp-${done}`} className="pl-2 text-[12px] font-mono" style={{ color: C.dim }}>
@@ -1180,13 +1232,15 @@ export function CliApp() {
               <span style={{ color: C.cyan }} className="font-medium">Indexing directory into Neo4j...</span>
             </div>
           ) : state.status === "running" ? (
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-3 w-full">
               <div
-                className="w-4 h-4 border-2 border-t-transparent rounded-full animate-spin"
+                className="w-4 h-4 border-2 border-t-transparent rounded-full animate-spin shrink-0"
                 style={{ borderColor: C.blue, borderTopColor: "transparent" }}
               />
               <span style={{ color: C.blue }} className="font-medium">
-                Running {state.currentNode ?? "..."}
+                {batchTotalRef.current > 0
+                  ? `[${batchDoneRef.current + 1}/${batchTotalRef.current}] ${state.targetMethod ?? "?"} — ${state.currentNode ?? "..."}`
+                  : `Running ${state.currentNode ?? "..."}`}
               </span>
             </div>
           ) : (
