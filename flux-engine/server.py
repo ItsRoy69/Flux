@@ -89,6 +89,8 @@ class MigrateRequest(BaseModel):
     source_framework: str = "ofbiz"
     neo4j_bypass: bool = False
     call_graph_csv_path: str | None = None
+    groq_api_key: str | None = None   # user-supplied key; overrides server GROQ_API_KEY
+    llm_model: str | None = None      # user-selected model ID (e.g. "llama-3.3-70b-versatile")
 
 
 # ── Helpers ──
@@ -283,6 +285,8 @@ async def migrate_stream(request: MigrateRequest):
                 "source_framework": request.source_framework,
                 "neo4j_bypass": request.neo4j_bypass,
                 "call_graph_csv_path": request.call_graph_csv_path,
+                "groq_api_key": request.groq_api_key or None,
+                "llm_model": request.llm_model or None,
                 "test_payload": {},
                 "expected_legacy_output": {},
                 "formula_ir": None,

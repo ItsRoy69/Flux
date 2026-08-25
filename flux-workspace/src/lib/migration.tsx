@@ -75,6 +75,8 @@ export interface MigrationOptions {
   callGraphCsvPath?: string;
   fileContent?: string;  // raw Java/Groovy source; if set, file_path is ignored by the server
   fileName?: string;     // display name shown in the terminal
+  groqApiKey?: string;   // user-supplied Groq API key (overrides server default)
+  llmModel?: string;     // user-selected model ID
 }
 
 interface MigrationContextValue {
@@ -158,9 +160,9 @@ export function MigrationProvider({ children }: { children: React.ReactNode }) {
               file_path: options?.fileContent ? "" : filePath,
               ...(options?.fileContent ? { file_content: options.fileContent } : {}),
               target_method: targetMethod,
-              ...(options?.callGraphCsvPath
-                ? { call_graph_csv_path: options.callGraphCsvPath }
-                : {}),
+              ...(options?.callGraphCsvPath ? { call_graph_csv_path: options.callGraphCsvPath } : {}),
+              ...(options?.groqApiKey ? { groq_api_key: options.groqApiKey } : {}),
+              ...(options?.llmModel ? { llm_model: options.llmModel } : {}),
             }),
             signal: controller.signal,
           });

@@ -75,6 +75,14 @@ def _get_llm():
 # Public alias — callers that do `from core.agents import get_llm` get the lazy singleton
 get_llm = _get_llm
 
+_DEFAULT_MODEL = "llama-3.3-70b-versatile"
+
+def _make_llm(api_key: str | None = None, model: str | None = None):
+    """Return per-request LLM when caller supplies an API key, else the server singleton."""
+    if api_key:
+        return ChatGroq(model=model or _DEFAULT_MODEL, temperature=0.1, api_key=api_key)
+    return _get_llm()
+
 
 # ==========================================
 # HELPER: MARKDOWN EXTRACTOR
@@ -182,7 +190,7 @@ def discovery_node(state: FluxState) -> FluxState:
     3. Output ONLY the raw JSON object inside the markdown code block. Do not output any conversational text before or after it.
     """)
 
-    chain = prompt | _get_llm()
+    chain = prompt | _make_llm(state.get("groq_api_key"), state.get("llm_model"))
 
     max_retries = 3
     parsed_json = None
@@ -379,7 +387,7 @@ def architecture_node(state: FluxState) -> FluxState:
     Output ONLY valid Python code wrapped in a ```python``` block. Do not include markdown explanations.
     """)
     
-    chain = prompt | _get_llm()
+    chain = prompt | _make_llm(state.get("groq_api_key"), state.get("llm_model"))
     try:
         response = chain.invoke({
             "target_method": state["target_method"],

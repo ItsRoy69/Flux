@@ -122,11 +122,52 @@ function formatEvent(evt: MigrationEvent): { color: string; title: string; lines
   return { color: C.dim, title: "RAW", lines: [`${JSON.stringify(evt.data).slice(0, 80)}`] };
 }
 
+const GROQ_MODELS = [
+  "llama-3.3-70b-versatile",
+  "llama-3.1-70b-versatile",
+  "llama-3.1-8b-instant",
+  "openai/gpt-oss-120b",
+  "qwen/qwen3.6-27b",
+  "groq/compound",
+];
+
 export function CliApp() {
   const { state, startMigration } = useMigration();
   const [input, setInput] = useState("");
   const [uploadedFile, setUploadedFile] = useState<{ name: string; content: string } | null>(null);
   const [history, setHistory] = useState<React.ReactNode[]>([]);
+
+  // ── LLM settings (persisted in localStorage) ──
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [llmKey, setLlmKey] = useState("");
+  const [llmModel, setLlmModel] = useState("");
+  const [showKey, setShowKey] = useState(false);
+
+  useEffect(() => {
+    try {
+      setLlmKey(localStorage.getItem("flux_groq_api_key") || "");
+      setLlmModel(localStorage.getItem("flux_llm_model") || "");
+    } catch {}
+  }, []);
+
+  const saveSettings = useCallback(() => {
+    try {
+      if (llmKey.trim()) localStorage.setItem("flux_groq_api_key", llmKey.trim());
+      else localStorage.removeItem("flux_groq_api_key");
+      if (llmModel.trim()) localStorage.setItem("flux_llm_model", llmModel.trim());
+      else localStorage.removeItem("flux_llm_model");
+    } catch {}
+    setSettingsOpen(false);
+    setHistory((h) => [
+      ...h,
+      <div key={`ss-${h.length}`} className="py-1 pl-2" style={{ color: C.green }}>
+        Settings saved.{" "}
+        {llmKey.trim()
+          ? <span style={{ color: C.dim }}>Using custom Groq key.</span>
+          : <span style={{ color: C.dim }}>Using server default key.</span>}
+      </div>,
+    ]);
+  }, [llmKey, llmModel]);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -243,6 +284,8 @@ export function CliApp() {
 
             <div className="mb-2" style={{ color: C.dim, fontSize: "11px" }}>GENERAL</div>
             <div className="grid grid-cols-[220px_1fr] gap-x-4 gap-y-1 pl-2">
+              <span style={{ color: C.blue }}>settings</span>
+              <span style={{ color: C.dim }}>Set Groq API key and model (stored in browser)</span>
               <span style={{ color: C.blue }}>clear</span>
               <span style={{ color: C.dim }}>Clear terminal output</span>
               <span style={{ color: C.blue }}>help</span>
@@ -279,6 +322,12 @@ export function CliApp() {
             No file loaded. Run <span style={{ color: C.cyan }}>upload</span> to load a .java file.
           </div>
         );
+
+      // ── settings ──
+      } else if (base === "settings" || base === "config") {
+        setSettingsOpen(true);
+        setHistory((h) => [...h, currentCmdNode]);
+        return;
 
       // ── eject ──
       } else if (base === "eject") {
@@ -350,11 +399,15 @@ export function CliApp() {
           }
         }
 
+        const activeKey = llmKey.trim() || undefined;
+        const activeModel = llmModel.trim() || undefined;
         const opts = {
           ...(csvPath ? { callGraphCsvPath: csvPath } : {}),
           ...(uploadedFile && file === uploadedFile.name
             ? { fileContent: uploadedFile.content, fileName: uploadedFile.name }
             : {}),
+          ...(activeKey ? { groqApiKey: activeKey } : {}),
+          ...(activeModel ? { llmModel: activeModel } : {}),
         };
         startMigration(file, method, Object.keys(opts).length ? opts : undefined);
 
@@ -376,7 +429,7 @@ export function CliApp() {
         return next;
       });
     },
-    [input, startMigration, history, uploadedFile]
+    [input, startMigration, history, uploadedFile, llmKey, llmModel]
   );
 
   return (
@@ -401,6 +454,145 @@ export function CliApp() {
         className="hidden"
         onChange={handleFileChange}
       />
+
+      {/* Settings modal */}
+      {settingsOpen && (
+        <div
+          className="absolute inset-0 z-50 flex items-center justify-center"
+          style={{ background: "rgba(0,0,0,0.75)", backdropFilter: "blur(6px)" }}
+          onClick={(e) => { if (e.target === e.currentTarget) setSettingsOpen(false); }}
+        >
+          <div
+            className="w-[480px] rounded-xl p-6 flex flex-col gap-5"
+            style={{
+              background: "#111",
+              border: "1px solid rgba(255,255,255,0.1)",
+              fontFamily: '"SF Mono", SFMono-Regular, ui-monospace, monospace',
+              color: "#fff",
+            }}
+          >
+            <div className="flex items-center justify-between">
+              <div>
+                <div className="text-[13px] font-bold" style={{ color: C.cyan }}>LLM Settings</div>
+                <div className="text-[11px] mt-0.5" style={{ color: C.dim }}>
+                  Stored in browser only. Leave blank to use the server default.
+                </div>
+              </div>
+              <button
+                onClick={() => setSettingsOpen(false)}
+                className="w-6 h-6 flex items-center justify-center rounded hover:bg-white/10"
+                style={{ color: C.dim, fontSize: "16px" }}
+              >×</button>
+            </div>
+
+            {/* Groq API Key */}
+            <div className="flex flex-col gap-1.5">
+              <label className="text-[11px] font-bold tracking-widest" style={{ color: C.dim }}>
+                GROQ API KEY
+              </label>
+              <div className="flex gap-2">
+                <input
+                  type={showKey ? "text" : "password"}
+                  value={llmKey}
+                  onChange={(e) => setLlmKey(e.target.value)}
+                  placeholder="gsk_..."
+                  className="flex-1 px-3 py-2 rounded text-[12px] outline-none"
+                  style={{
+                    background: "#1a1a1a",
+                    border: "1px solid rgba(255,255,255,0.12)",
+                    color: "#fff",
+                    fontFamily: "inherit",
+                  }}
+                  spellCheck={false}
+                  autoComplete="off"
+                />
+                <button
+                  onClick={() => setShowKey((v) => !v)}
+                  className="px-3 rounded text-[11px]"
+                  style={{ background: "#1a1a1a", border: "1px solid rgba(255,255,255,0.12)", color: C.dim }}
+                >
+                  {showKey ? "hide" : "show"}
+                </button>
+              </div>
+              <div className="text-[10px]" style={{ color: C.dim }}>
+                Get a key at{" "}
+                <span style={{ color: C.blue }}>console.groq.com</span>
+              </div>
+            </div>
+
+            {/* Model */}
+            <div className="flex flex-col gap-1.5">
+              <label className="text-[11px] font-bold tracking-widest" style={{ color: C.dim }}>
+                MODEL
+              </label>
+              <input
+                type="text"
+                value={llmModel}
+                onChange={(e) => setLlmModel(e.target.value)}
+                placeholder="auto-detect (server default)"
+                list="flux-models"
+                className="px-3 py-2 rounded text-[12px] outline-none"
+                style={{
+                  background: "#1a1a1a",
+                  border: "1px solid rgba(255,255,255,0.12)",
+                  color: "#fff",
+                  fontFamily: "inherit",
+                }}
+                autoComplete="off"
+              />
+              <datalist id="flux-models">
+                {GROQ_MODELS.map((m) => <option key={m} value={m} />)}
+              </datalist>
+              <div className="text-[10px] flex flex-wrap gap-2 mt-0.5">
+                {GROQ_MODELS.slice(0, 3).map((m) => (
+                  <button
+                    key={m}
+                    onClick={() => setLlmModel(m)}
+                    className="px-1.5 py-0.5 rounded"
+                    style={{ background: "#222", border: "1px solid rgba(255,255,255,0.1)", color: C.dim }}
+                  >
+                    {m}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Active indicator */}
+            {llmKey.trim() && (
+              <div className="text-[11px] px-3 py-2 rounded" style={{ background: "#0a1f0a", border: "1px solid #00E676", color: "#00E676" }}>
+                Custom key active — migrations will use your Groq account
+              </div>
+            )}
+
+            {/* Actions */}
+            <div className="flex gap-3 justify-end pt-1">
+              {(llmKey || llmModel) && (
+                <button
+                  onClick={() => { setLlmKey(""); setLlmModel(""); }}
+                  className="px-4 py-2 rounded text-[12px]"
+                  style={{ background: "transparent", border: "1px solid rgba(255,255,255,0.1)", color: C.dim }}
+                >
+                  Clear
+                </button>
+              )}
+              <button
+                onClick={() => setSettingsOpen(false)}
+                className="px-4 py-2 rounded text-[12px]"
+                style={{ background: "transparent", border: "1px solid rgba(255,255,255,0.1)", color: C.dim }}
+              >
+                Cancel
+              </button>
+              <button
+                onClick={saveSettings}
+                className="px-4 py-2 rounded text-[12px] font-semibold"
+                style={{ background: C.cyan, color: "#000" }}
+              >
+                Save
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <div ref={scrollRef} className="flex-1 overflow-auto px-5 py-4">
 
