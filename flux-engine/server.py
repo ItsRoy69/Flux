@@ -249,46 +249,82 @@ async def ingest_directory(request: IngestDirectoryRequest):
     _executor = ThreadPoolExecutor(max_workers=1)
 
     def _ingest_all():
+        import javalang as _jl
         from parsers.ast_ingester import ingest_all_methods
-        os.makedirs(_generated_dir, exist_ok=True)
-        total_methods = 0
+        from neo4j import GraphDatabase as _GDB
+
+        graph_store_dir = os.path.join(_generated_dir, "graphs", graph_id)
+        os.makedirs(graph_store_dir, exist_ok=True)
+
+        method_to_file: dict[str, str] = {}
         files_ok = 0
         files_skipped = 0
+
         for file_info in request.files:
             name = file_info.get("name", "file.java")
             content = file_info.get("content", "")
             if not content.strip():
                 files_skipped += 1
                 continue
-            ext = ".groovy" if name.lower().endswith(".groovy") else ".java"
-            tmp_path = None
+
+            safe_name = re.sub(r"[^\w.\-]", "_", name)
+            store_path = os.path.join(graph_store_dir, safe_name)
+            if os.path.exists(store_path):
+                base, ext_part = os.path.splitext(safe_name)
+                i = 1
+                while os.path.exists(store_path):
+                    store_path = os.path.join(graph_store_dir, f"{base}_{i}{ext_part}")
+                    i += 1
+
             try:
-                fd, tmp_path = tempfile.mkstemp(suffix=ext, dir=_generated_dir)
-                os.write(fd, content.encode("utf-8"))
-                os.close(fd)
-                count = ingest_all_methods(tmp_path, request.framework, graph_id)
-                total_methods += count
+                with open(store_path, "w", encoding="utf-8") as f:
+                    f.write(content)
+
+                count = ingest_all_methods(store_path, request.framework, graph_id)
                 if count > 0:
                     files_ok += 1
+                    try:
+                        tree = _jl.parse.parse(content)
+                        for _, node in tree.filter(_jl.tree.MethodDeclaration):
+                            if node.name not in method_to_file:
+                                method_to_file[node.name] = store_path
+                    except Exception:
+                        pass
                 else:
                     files_skipped += 1
             except Exception as e:
                 print(f"[!] Ingest failed for {name}: {e}")
                 files_skipped += 1
-            finally:
-                if tmp_path:
-                    try:
-                        os.unlink(tmp_path)
-                    except OSError:
-                        pass
-        return files_ok, files_skipped, total_methods
 
-    files_ok, files_skipped, total_methods = await loop.run_in_executor(_executor, _ingest_all)
+        index_path = os.path.join(graph_store_dir, "index.json")
+        with open(index_path, "w") as f:
+            json.dump({"method_to_file": method_to_file}, f)
+
+        uri      = os.getenv("NEO4J_URI",      "bolt://localhost:7687")
+        user     = os.getenv("NEO4J_USERNAME", "neo4j")
+        password = os.environ.get("NEO4J_PASSWORD", "")
+        unique_count = len(method_to_file)
+        try:
+            driver = _GDB.driver(uri, auth=(user, password))
+            with driver.session() as session:
+                rec = session.run(
+                    "MATCH (s:Service {migration_id: $mid}) RETURN count(s) AS n",
+                    mid=graph_id,
+                ).single()
+                if rec:
+                    unique_count = rec["n"]
+            driver.close()
+        except Exception:
+            pass
+
+        return files_ok, files_skipped, unique_count
+
+    files_ok, files_skipped, unique_count = await loop.run_in_executor(_executor, _ingest_all)
     return {
         "graph_id": graph_id,
         "files_ingested": files_ok,
         "files_skipped": files_skipped,
-        "methods_indexed": total_methods,
+        "methods_indexed": unique_count,
     }
 
 
@@ -306,7 +342,7 @@ async def migrate_stream(request: MigrateRequest):
         temp_file_path: str | None = None
 
         try:
-            # ── Resolve file: uploaded content takes priority over file_path ──
+            # ── Resolve file: uploaded content → graph lookup → file_path ──
             if request.file_content:
                 ext = ".groovy" if (request.source_lang or "java").lower() == "groovy" else ".java"
                 os.makedirs(_generated_dir, exist_ok=True)
@@ -316,6 +352,27 @@ async def migrate_stream(request: MigrateRequest):
                 finally:
                     os.close(fd)
                 temp_file_path = resolved_path
+            elif request.graph_id and not request.file_path:
+                # Graph-only mode — look up which stored file contains the target method
+                graph_store_dir = os.path.join(_generated_dir, "graphs", request.graph_id)
+                index_path = os.path.join(graph_store_dir, "index.json")
+                if not os.path.exists(index_path):
+                    yield _sse_event("error", {
+                        "migration_id": migration_id,
+                        "error": f"Graph '{request.graph_id}' not found on server. Run `ingest` again.",
+                        "timestamp": now,
+                    })
+                    return
+                with open(index_path) as _f:
+                    _idx = json.load(_f)
+                resolved_path = _idx.get("method_to_file", {}).get(request.target_method)
+                if not resolved_path or not os.path.exists(resolved_path):
+                    yield _sse_event("error", {
+                        "migration_id": migration_id,
+                        "error": f"Method '{request.target_method}' not found in graph '{request.graph_id}'. Run `methods` to see available methods.",
+                        "timestamp": now,
+                    })
+                    return
             else:
                 resolved_path = _resolve_file_path(request.file_path)
                 if not os.path.exists(resolved_path):
@@ -392,6 +449,13 @@ async def migrate_stream(request: MigrateRequest):
                 "migration_id": migration_id,
                 "file_path": resolved_path,
                 "target_method": request.target_method,
+                "timestamp": now,
+            })
+
+            # ── Echo source so frontend can show diff view ──
+            yield _sse_event("source_echo", {
+                "migration_id": migration_id,
+                "java_source": full_java_code,
                 "timestamp": now,
             })
 

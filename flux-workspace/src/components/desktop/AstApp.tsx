@@ -1,6 +1,6 @@
 "use client";
 
-import React from "react";
+import React, { useState } from "react";
 import { useMigration } from "@/lib/migration";
 import type { GraphNode, GraphEdge } from "@/lib/migration";
 
@@ -151,9 +151,12 @@ function DynamicAstView({
   );
 }
 
+type AstTab = "ast" | "diff";
+
 export function AstApp() {
   const { state } = useMigration();
-  const { neo4jContext, discoveryData, filePath, targetMethod: stateMethod } = state;
+  const { neo4jContext, discoveryData, filePath, targetMethod: stateMethod, javaSource, wrappedServiceSource } = state;
+  const [activeTab, setActiveTab] = useState<AstTab>("ast");
 
   const nodes = (neo4jContext?.nodes ?? []) as GraphNode[];
   const edges = (neo4jContext?.edges ?? []) as GraphEdge[];
@@ -167,6 +170,8 @@ export function AstApp() {
   const filename = filePath
     ? (filePath.replace(/\\/g, "/").split("/").pop() ?? filePath)
     : null;
+
+  const hasDiff = !!(javaSource && wrappedServiceSource);
 
   return (
     <div className="flex h-full overflow-hidden" style={{ background: T.bg, color: T.text }}>
@@ -222,7 +227,7 @@ export function AstApp() {
       {/* ── RIGHT MAIN AREA ── */}
       <div className="flex-1 flex flex-col min-w-0">
 
-        {/* Editor Header */}
+        {/* Editor Header + Tabs */}
         <div className="h-[48px] shrink-0 flex items-center px-5 gap-3" style={{ borderBottom: `1px solid ${T.border}`, background: T.surface2 }}>
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke={T.dim} strokeWidth="2">
             <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
@@ -231,49 +236,99 @@ export function AstApp() {
           <span className="text-[13px] font-medium" style={{ color: T.text }}>
             {filename ?? "awaiting source…"}
           </span>
-          {targetId && (
-            <span className="ml-auto text-[11px] font-mono px-2 py-1 rounded" style={{ background: T.bg, color: T.dim, border: `1px solid ${T.border}` }}>
-              {targetId}()
-            </span>
-          )}
-        </div>
 
-        {/* Source Code Container */}
-        <div className="flex-1 overflow-auto p-6 bg-[#000000]">
-          <DynamicAstView targetMethod={targetId} nodes={nodes} edges={edges} />
-        </div>
-
-        {/* Bottom Formula IR Pane */}
-        {formulaIr && (
-          <div className="shrink-0 p-5 shadow-2xl" style={{ borderTop: `1px solid ${T.border}`, background: T.surface }}>
-            <div className="flex items-center gap-2 mb-3">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke={T.accent} strokeWidth="2">
-                <path d="M4 7V4h16v3M9 20h6M12 4v16" />
-              </svg>
-              <span className="text-[11px] font-bold tracking-widest" style={{ color: T.accent }}>
-                EXTRACTED FORMULA (IR)
+          {/* Tab switcher */}
+          <div className="ml-auto flex items-center gap-1">
+            {(["ast", "diff"] as AstTab[]).map((tab) => (
+              <button
+                key={tab}
+                onClick={() => setActiveTab(tab)}
+                disabled={tab === "diff" && !hasDiff}
+                className="text-[11px] font-mono px-2.5 py-1 rounded transition-colors"
+                style={{
+                  background: activeTab === tab ? T.accent + "20" : "transparent",
+                  color: activeTab === tab ? T.accent : (tab === "diff" && !hasDiff ? T.muted : T.dim),
+                  border: `1px solid ${activeTab === tab ? T.accent + "40" : "transparent"}`,
+                  cursor: tab === "diff" && !hasDiff ? "not-allowed" : "pointer",
+                }}
+              >
+                {tab === "ast" ? "AST" : "Diff"}
+              </button>
+            ))}
+            {targetId && (
+              <span className="ml-2 text-[11px] font-mono px-2 py-1 rounded" style={{ background: T.bg, color: T.dim, border: `1px solid ${T.border}` }}>
+                {targetId}()
               </span>
+            )}
+          </div>
+        </div>
+
+        {/* Tab Content */}
+        {activeTab === "ast" ? (
+          <>
+            <div className="flex-1 overflow-auto p-6 bg-[#000000]">
+              <DynamicAstView targetMethod={targetId} nodes={nodes} edges={edges} />
             </div>
 
-            <div className="font-mono text-[13px] bg-[#000000] border rounded-lg p-4" style={{ borderColor: T.border }}>
-              <div className="flex items-center gap-3">
-                <span style={{ color: T.dim }}>Target:</span>
-                <span style={{ color: T.text }} className="font-semibold">{String(formulaIr.method_name ?? targetId)}</span>
-              </div>
-              <div className="flex items-center gap-3 mt-2">
-                <span style={{ color: T.dim }}>Logic:</span>
-                <span style={{ color: T.text }} className="font-semibold">{String(formulaIr.formula ?? "")}</span>
-              </div>
-
-              <div className="mt-4 pt-3 flex gap-6 overflow-x-auto" style={{ borderTop: `1px dashed ${T.border}` }}>
-                {((formulaIr.formula_terms ?? []) as { name: string; source_method: string }[]).map((t, i) => (
-                  <div key={i} className="flex items-center gap-2 shrink-0 bg-white/5 px-2 py-1 rounded">
-                    <span style={{ color: T.text }}>{t.name}</span>
-                    <span style={{ color: T.muted }}>→</span>
-                    <span style={{ color: T.dim }}>{t.source_method}()</span>
+            {formulaIr && (
+              <div className="shrink-0 p-5 shadow-2xl" style={{ borderTop: `1px solid ${T.border}`, background: T.surface }}>
+                <div className="flex items-center gap-2 mb-3">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke={T.accent} strokeWidth="2">
+                    <path d="M4 7V4h16v3M9 20h6M12 4v16" />
+                  </svg>
+                  <span className="text-[11px] font-bold tracking-widest" style={{ color: T.accent }}>
+                    EXTRACTED FORMULA (IR)
+                  </span>
+                </div>
+                <div className="font-mono text-[13px] bg-[#000000] border rounded-lg p-4" style={{ borderColor: T.border }}>
+                  <div className="flex items-center gap-3">
+                    <span style={{ color: T.dim }}>Target:</span>
+                    <span style={{ color: T.text }} className="font-semibold">{String(formulaIr.method_name ?? targetId)}</span>
                   </div>
-                ))}
+                  <div className="flex items-center gap-3 mt-2">
+                    <span style={{ color: T.dim }}>Logic:</span>
+                    <span style={{ color: T.text }} className="font-semibold">{String(formulaIr.formula ?? "")}</span>
+                  </div>
+                  <div className="mt-4 pt-3 flex gap-6 overflow-x-auto" style={{ borderTop: `1px dashed ${T.border}` }}>
+                    {((formulaIr.formula_terms ?? []) as { name: string; source_method: string }[]).map((t, i) => (
+                      <div key={i} className="flex items-center gap-2 shrink-0 bg-white/5 px-2 py-1 rounded">
+                        <span style={{ color: T.text }}>{t.name}</span>
+                        <span style={{ color: T.muted }}>→</span>
+                        <span style={{ color: T.dim }}>{t.source_method}()</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
               </div>
+            )}
+          </>
+        ) : (
+          /* ── DIFF VIEW ── */
+          <div className="flex-1 flex overflow-hidden">
+            {/* Java source */}
+            <div className="flex-1 flex flex-col min-w-0" style={{ borderRight: `1px solid ${T.border}` }}>
+              <div className="px-4 py-2 text-[10px] font-bold tracking-widest shrink-0" style={{ color: T.dim, borderBottom: `1px solid ${T.border}`, background: T.surface }}>
+                SOURCE — {filename ?? "Java"}
+              </div>
+              <pre
+                className="flex-1 overflow-auto p-4 text-[12px] leading-relaxed font-mono"
+                style={{ background: "#000000", color: "#d4d4d4", margin: 0 }}
+              >
+                {javaSource ?? ""}
+              </pre>
+            </div>
+
+            {/* Python output */}
+            <div className="flex-1 flex flex-col min-w-0">
+              <div className="px-4 py-2 text-[10px] font-bold tracking-widest shrink-0" style={{ color: T.dim, borderBottom: `1px solid ${T.border}`, background: T.surface }}>
+                OUTPUT — Python (FastAPI service)
+              </div>
+              <pre
+                className="flex-1 overflow-auto p-4 text-[12px] leading-relaxed font-mono"
+                style={{ background: "#000000", color: "#9cdcfe", margin: 0 }}
+              >
+                {wrappedServiceSource ?? ""}
+              </pre>
             </div>
           </div>
         )}

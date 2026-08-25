@@ -131,11 +131,47 @@ const GROQ_MODELS = [
   "groq/compound",
 ];
 
+interface MigrationRecord {
+  id: string;
+  method: string;
+  file: string;
+  timestamp: string;
+  status: "completed" | "failed";
+}
+
 export function CliApp() {
   const { state, startMigration } = useMigration();
   const [input, setInput] = useState("");
   const [uploadedFile, setUploadedFile] = useState<{ name: string; content: string } | null>(null);
   const [history, setHistory] = useState<React.ReactNode[]>([]);
+
+  const [migrationLog, setMigrationLog] = useState<MigrationRecord[]>(() => {
+    try {
+      return JSON.parse(localStorage.getItem("flux_migration_history") || "[]");
+    } catch { return []; }
+  });
+
+  // Persist completed/failed migrations to localStorage
+  const prevStatusRef = React.useRef(state.status);
+  useEffect(() => {
+    const prev = prevStatusRef.current;
+    prevStatusRef.current = state.status;
+    if ((state.status === "completed" || state.status === "failed") && prev === "running") {
+      if (!state.migrationId || !state.targetMethod) return;
+      const rec: MigrationRecord = {
+        id: state.migrationId,
+        method: state.targetMethod,
+        file: state.filePath ? state.filePath.split(/[\\/]/).pop()! : "graph",
+        timestamp: new Date().toISOString(),
+        status: state.status,
+      };
+      setMigrationLog((prev) => {
+        const next = [rec, ...prev].slice(0, 50);
+        try { localStorage.setItem("flux_migration_history", JSON.stringify(next)); } catch {}
+        return next;
+      });
+    }
+  }, [state.status, state.migrationId, state.targetMethod, state.filePath]);
 
   // ── LLM settings (persisted in localStorage) ──
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -184,6 +220,12 @@ export function CliApp() {
       dirInputRef.current.setAttribute("webkitdirectory", "");
       dirInputRef.current.setAttribute("multiple", "");
     }
+  }, []);
+
+  // Wake up Render free-tier instance on mount (avoids cold-start CORS on first ingest/migrate)
+  useEffect(() => {
+    const apiBase = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:8000";
+    fetch(`${apiBase}/api/health`).catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -369,6 +411,8 @@ export function CliApp() {
             <div className="grid grid-cols-[220px_1fr] gap-x-4 gap-y-1 pl-2">
               <span style={{ color: C.blue }}>settings</span>
               <span style={{ color: C.dim }}>Set Groq API key and model (stored in browser)</span>
+              <span style={{ color: C.blue }}>history</span>
+              <span style={{ color: C.dim }}>Show past migrations (persisted in browser)</span>
               <span style={{ color: C.blue }}>clear</span>
               <span style={{ color: C.dim }}>Clear terminal output</span>
               <span style={{ color: C.blue }}>help</span>
@@ -469,8 +513,7 @@ export function CliApp() {
                     ))}
                   </div>
                   <div className="mt-2 text-[11px]" style={{ color: C.dim }}>
-                    Run <span style={{ color: C.cyan }}>upload</span> then{" "}
-                    <span style={{ color: C.cyan }}>migrate &lt;methodName&gt;</span>
+                    Run <span style={{ color: C.cyan }}>migrate &lt;methodName&gt;</span> directly — no upload needed.
                   </div>
                 </div>,
               ]);
@@ -484,6 +527,36 @@ export function CliApp() {
               ])
             );
           return;
+        }
+
+      // ── history ──
+      } else if (base === "history") {
+        if (migrationLog.length === 0) {
+          responseNode = (
+            <div key="hist-empty" className="py-1 pl-2" style={{ color: C.dim }}>
+              No migrations yet this session.
+            </div>
+          );
+        } else {
+          responseNode = (
+            <div key="hist" className="py-1 pl-2">
+              <div className="text-[11px] mb-2" style={{ color: C.dim }}>
+                Last {migrationLog.length} migration{migrationLog.length !== 1 ? "s" : ""}:
+              </div>
+              {migrationLog.slice(0, 10).map((r) => (
+                <div key={r.id} className="flex items-center gap-3 text-[12px] mb-1 font-mono">
+                  <span style={{ color: r.status === "completed" ? C.green : C.red }}>
+                    {r.status === "completed" ? "✓" : "✗"}
+                  </span>
+                  <span style={{ color: C.text }} className="font-semibold">{r.method}</span>
+                  <span style={{ color: C.dim }}>{r.file}</span>
+                  <span style={{ color: C.dim }} className="ml-auto text-[10px]">
+                    {new Date(r.timestamp).toLocaleTimeString()}
+                  </span>
+                </div>
+              ))}
+            </div>
+          );
         }
 
       // ── eject ──
@@ -522,21 +595,22 @@ export function CliApp() {
           setHistory((h) => [...h, currentCmdNode, responseNode]);
           return;
         } else if (!secondArg || secondArg.startsWith("--")) {
-          // single token → it's the method; use loaded file
+          // single token → it's the method; use loaded file or active graph
           if (uploadedFile) {
             file = uploadedFile.name;
+            method = firstArg;
+            restOffset = offset + 1;
+          } else if (ingestedGraph) {
+            // Graph-only mode — server resolves source file from index
+            file = "";
             method = firstArg;
             restOffset = offset + 1;
           } else {
             responseNode = (
               <div key="err" className="py-1 pl-2" style={{ color: C.red }}>
-                No file loaded. Run <span style={{ color: C.cyan }}>upload</span> to load the .java file containing{" "}
-                <span style={{ color: C.cyan }}>{firstArg}</span>, then retry.
-                {ingestedGraph && (
-                  <div className="mt-0.5 text-[11px]" style={{ color: C.dim }}>
-                    Tip: run <span style={{ color: C.cyan }}>methods</span> to see all indexed method names.
-                  </div>
-                )}
+                No file or graph loaded.{" "}
+                Run <span style={{ color: C.cyan }}>ingest</span> to index a directory, or{" "}
+                <span style={{ color: C.cyan }}>upload</span> to load a single file.
               </div>
             );
             setHistory((h) => [...h, currentCmdNode, responseNode]);

@@ -66,6 +66,7 @@ export interface MigrationState {
   validatorData: Record<string, unknown> | null;
   parityReport: ParityReport | null;
   wrappedServiceSource: string | null;
+  javaSource: string | null;
   error: string | null;
   currentNode: string | null;
   retryCount: number;
@@ -106,6 +107,7 @@ const INITIAL_STATE: MigrationState = {
   validatorData: null,
   parityReport: null,
   wrappedServiceSource: null,
+  javaSource: null,
   error: null,
   currentNode: null,
   retryCount: 0,
@@ -223,7 +225,12 @@ export function MigrationProvider({ children }: { children: React.ReactNode }) {
                 const payload = JSON.parse(dataStr);
 
                 // ── Handle each event type ──
-                if (eventType === "migration_started") {
+                if (eventType === "source_echo") {
+                  setState((prev) => ({
+                    ...prev,
+                    javaSource: (payload.java_source as string) ?? null,
+                  }));
+                } else if (eventType === "migration_started") {
                   setState((prev) => ({
                     ...prev,
                     migrationId: payload.migration_id as string,

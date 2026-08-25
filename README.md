@@ -238,6 +238,7 @@ Open `http://localhost:3000`. The terminal UI accepts these commands:
 | `methods` | List every method name indexed in the active graph |
 | `status` | Show loaded file and active graph stats |
 | `eject` | Unload the current file and clear the active graph |
+| `history` | Show past migrations (persisted in browser localStorage) |
 
 ### Migration commands
 
@@ -270,15 +271,13 @@ flux in ~/sandbox ❯ methods
 312 methods indexed in graph-a1b2c3d4:
 · authenticate  · checkBalance  · deposit  · login  · withdraw ...
 
-# 3. Load the specific file containing the method to migrate
-flux in ~/sandbox ❯ upload
-[file picker — select Login.java]
-[✓] Loaded: Login.java (12.4 KB)
-
-# 4. Migrate (method must exist in the loaded file)
+# 3. Migrate directly — no upload needed when graph is active
+#    Server looks up which file contains `authenticate` from graph index
 flux in ~/sandbox ❯ migrate authenticate
 [pipeline streams: NEO4J_HEALTH → AST_DISCOVERY → LOGIC_EXTRACTION → ...]
 SHADOW_VALIDATOR: PASS 2/2 tiers
+
+# 4. View Java ↔ Python side-by-side in AST Explorer → Diff tab
 
 # 5. Optional: use your own Groq API key + model
 flux in ~/sandbox ❯ settings
@@ -290,7 +289,7 @@ flux in ~/sandbox ❯ upload
 flux in ~/sandbox ❯ migrate processRefund
 ```
 
-**Note:** `migrate` requires the method name to exist in the loaded file. If the method is not found, the pipeline returns an error immediately instead of hallucinating output.
+**Note:** When a graph is active (`ingest` was run), `migrate <method>` works without uploading a file — the server resolves the source from its stored index. If the method isn't in the graph, the pipeline returns a clear error instead of hallucinating.
 
 Or trigger a migration directly via curl:
 
