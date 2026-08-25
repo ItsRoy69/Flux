@@ -506,42 +506,42 @@ def architecture_node(state: FluxState) -> FluxState:
     """)
     
     # Sanitize logic_json: replace curly/smart quotes with straight equivalents
-    # so the LLM doesn’t copy them into Python string literals (invalid syntax)
-    raw_logic = state.get(“logic_json”) or “”
+    # so the LLM doesn't copy them into Python string literals (invalid syntax)
+    raw_logic = state.get("logic_json") or ""
     logic_json_clean = (
         raw_logic
-        .replace(“’”, “’”).replace(“’”, “’”)   # left/right single curly quotes
-        .replace(“””, ‘”’).replace(“””, ‘”’)   # left/right double curly quotes
-        .replace(“′”, “’”)                          # prime (used as apostrophe)
+        .replace("‘", "'").replace("’", "'")   # left/right single curly quotes
+        .replace("“", '"').replace("”", '"')   # left/right double curly quotes
+        .replace("′", "'")                           # prime (used as apostrophe)
     )
 
     invoke_vars: dict = {
-        “logic_json”: logic_json_clean,
-        “feedback_section”: feedback_section,
-        “deps_str”: deps_str,
+        "logic_json": logic_json_clean,
+        "feedback_section": feedback_section,
+        "deps_str": deps_str,
     }
-    if target_lang == “python”:
-        invoke_vars[“golden_contract_section”] = golden_contract_section
-        invoke_vars[“framework_specific_rules”] = framework_specific_rules
+    if target_lang == "python":
+        invoke_vars["golden_contract_section"] = golden_contract_section
+        invoke_vars["framework_specific_rules"] = framework_specific_rules
 
-    _api_key = state.get(“groq_api_key”)
-    _provider = state.get(“llm_provider”)
+    _api_key = state.get("groq_api_key")
+    _provider = state.get("llm_provider")
     try:
-        chain = prompt | _make_llm(_api_key, state.get(“llm_model”), _provider)
+        chain = prompt | _make_llm(_api_key, state.get("llm_model"), _provider)
         response = chain.invoke(invoke_vars)
     except Exception as e:
         err_str = str(e).lower()
-        print(f”[!] Architecture chain.invoke() failed: {e}”)
-        if “decommissioned” in err_str or “model_not_found” in err_str:
-            if (_provider or “groq”) == “groq”:
+        print(f"[!] Architecture chain.invoke() failed: {e}")
+        if "decommissioned" in err_str or "model_not_found" in err_str:
+            if (_provider or "groq") == "groq":
                 _invalidate_groq_cache(_api_key)
-                print(“[Groq] Cache invalidated after decommissioned model error”)
+                print("[Groq] Cache invalidated after decommissioned model error")
         return {
-            “pure_function_source”: “”,
-            “candidate_source”: “”,
-            “generated_python”: “”,
-            “retry_count”: attempt,
-            “error”: f”LLM invocation failed: {e}”,
+            "pure_function_source": "",
+            "candidate_source": "",
+            "generated_python": "",
+            "retry_count": attempt,
+            "error": f"LLM invocation failed: {e}",
         }
 
     code_lang = target_lang if target_lang in ("go", "typescript") else "python"
