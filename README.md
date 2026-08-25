@@ -1,6 +1,6 @@
 # Flux
 
-AI-powered legacy code modernization engine. Extracts Java methods from monolith systems and generates validated Python equivalents using LLMs, AST analysis, and equivalence testing.
+AI-powered legacy code modernization engine. Extracts Java methods from monolith systems and generates validated Python, Go, or TypeScript equivalents using LLMs, AST analysis, and equivalence testing.
 
 **Stack:** Python 3.10+ · FastAPI · LangGraph · Groq LLM · Next.js 15 · React 19 · Neo4j · Three.js
 
@@ -234,6 +234,7 @@ Open `http://localhost:3000`. The terminal UI accepts these commands:
 | Command | Description |
 |---------|-------------|
 | `upload` / `load` | Open OS file picker — select a single `.java` or `.groovy` file |
+| `fetch <github-url>` | Load a Java file directly from a GitHub URL (blob or raw URL accepted) |
 | `ingest` | Open directory picker — indexes **all** `.java` files into Neo4j for rich call-graph context |
 | `methods` | List every method name indexed in the active graph |
 | `status` | Show loaded file and active graph stats |
@@ -245,6 +246,7 @@ Open `http://localhost:3000`. The terminal UI accepts these commands:
 | Command | Description |
 |---------|-------------|
 | `migrate <method>` | Migrate a method — resolves source from active graph or loaded file |
+| `migrate <method> --lang go` | Migrate to Go instead of Python (`go`, `typescript`, `python`) |
 | `migrate all` | Batch-migrate every method in the active graph sequentially |
 | `migrate <method> --csv <path>` | Use an OpenRewrite `CallGraph.csv` for high-accuracy AST |
 | `migrate <filepath> <method>` | Migrate by server-side path (local dev only) |
@@ -253,7 +255,8 @@ Open `http://localhost:3000`. The terminal UI accepts these commands:
 
 | Command | Description |
 |---------|-------------|
-| `settings` | Set your own Groq API key and model (stored in browser localStorage) |
+| `settings` | Set your own Groq API key, model, and target language (stored in browser localStorage) |
+| `bundle` | Download a zip of all generated files from completed migrations in this session |
 | `clear` | Clear terminal output |
 | `help` | Show all commands |
 
@@ -479,8 +482,9 @@ python flux-cli/flux.py plan --dir ofbiz-framework --output dashboard/data
 | `GET`  | `/api/graph/{graph_id}/methods` | List all method names indexed under a graph (used by `methods` command) |
 | `GET`  | `/api/health` | Liveness probe |
 | `GET`  | `/api/migrate/{id}/files` | List generated files for a completed migration |
-| `GET`  | `/api/migrate/{id}/code/function` | Download generated pure function `.py` |
+| `GET`  | `/api/migrate/{id}/code/function` | Download generated pure function (`.py` / `.go` / `.ts` depending on `target_lang`) |
 | `GET`  | `/api/migrate/{id}/code/service` | Download generated FastAPI service `.py` |
+| `GET`  | `/api/migrate/bundle?ids=id1,id2` | Download a zip of all generated files for the given migration IDs |
 
 **POST `/api/ingest/directory` body:**
 
@@ -505,6 +509,7 @@ python flux-cli/flux.py plan --dir ofbiz-framework --output dashboard/data
 | `graph_id` | string | `null` | Pre-built directory graph ID (from `/api/ingest/directory`). Skips re-ingestion and queries the existing graph |
 | `groq_api_key` | string | `null` | User-supplied Groq API key. Overrides server `GROQ_API_KEY` for this request |
 | `llm_model` | string | `null` | Groq model ID to use (e.g. `llama-3.3-70b-versatile`). Defaults to server auto-detect |
+| `target_lang` | string | `"python"` | Output language: `python`, `go`, or `typescript` |
 
 ---
 
@@ -520,6 +525,8 @@ python flux-cli/flux.py plan --dir ofbiz-framework --output dashboard/data
 3. AuraDB instance paused → resume it at [console.neo4j.io](https://console.neo4j.io)
 
 To bypass Neo4j and run anyway: pass `"neo4j_bypass": true` in the request body, or `--neo4j-bypass` in the CLI.
+
+**`'methodName' returns void` error** — void methods and `main` are not migratable (no return value to translate). Run `methods` to see which methods are indexed (void methods are excluded at ingest time). Pick a method that computes and returns a value.
 
 **`File not found` error in the UI** — the backend cannot find the Java file on its filesystem. On a deployed server, use the `upload` command in the terminal to load a local `.java` file — it is sent as raw content and does not need to exist on the server.
 
