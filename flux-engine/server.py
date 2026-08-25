@@ -12,6 +12,7 @@ import json
 import uuid
 import re
 import time
+import tempfile
 import traceback
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
@@ -80,7 +81,8 @@ app.add_middleware(
 
 # ── Request Schema ──
 class MigrateRequest(BaseModel):
-    file_path: str
+    file_path: str = ""
+    file_content: str | None = None  # raw Java/Groovy source sent directly from browser; takes priority over file_path
     target_method: str
     baseline_mode: str = "provisional"
     source_lang: str = "java"
@@ -214,177 +216,196 @@ async def migrate_stream(request: MigrateRequest):
     async def event_generator():
         migration_id = f"mig-{uuid.uuid4().hex[:8]}"
         now = datetime.now(timezone.utc).isoformat()
+        temp_file_path: str | None = None
 
-        # ── Resolve and validate file ──
-        resolved_path = _resolve_file_path(request.file_path)
-        if not os.path.exists(resolved_path):
-            yield _sse_event("error", {
-                "migration_id": migration_id,
-                "error": f"File not found: {request.file_path}",
-                "timestamp": now,
-            })
-            return
-
-        # ── Read and extract Java method ──
         try:
-            with open(resolved_path, "r", encoding="utf-8", errors="replace") as f:
-                full_java_code = f.read()
-            java_code = _extract_java_method(full_java_code, request.target_method)
-        except Exception as e:
-            yield _sse_event("error", {
-                "migration_id": migration_id,
-                "error": f"Failed to read file: {str(e)}",
-                "timestamp": now,
-            })
-            return
-
-        # ── Detect Golden Fixtures ──
-        baseline_mode = request.baseline_mode
-        manifest_path = os.path.join(engine_path, "tests", "baselines", request.target_method, "_manifest.json")
-        if os.path.exists(manifest_path):
-            baseline_mode = "golden_file"
-
-        # ── Build the initial state (same shape as CLI) ──
-        initial_state = {
-            "migration_id": migration_id,
-            "file_path": resolved_path,
-            "target_method": request.target_method,
-            "java_code": java_code,
-            "source_lang": request.source_lang,
-            "source_framework": request.source_framework,
-            "neo4j_bypass": request.neo4j_bypass,
-            "call_graph_csv_path": request.call_graph_csv_path,
-            "test_payload": {},
-            "expected_legacy_output": {},
-            "formula_ir": None,
-            "pure_function_source": None,
-            "wrapped_service_source": None,
-            "candidate_source": None,
-            "test_cases": None,
-            "baseline_mode": baseline_mode,
-            "baseline_command": None,
-            "validation_results": None,
-            "parity_report": None,
-            "retry_count": 0,
-        }
-
-        # ── Emit migration_started ──
-        yield _sse_event("migration_started", {
-            "migration_id": migration_id,
-            "file_path": resolved_path,
-            "target_method": request.target_method,
-            "timestamp": now,
-        })
-
-        # ── Stream the REAL pipeline (runs in a thread to avoid blocking the event loop) ──
-        loop = asyncio.get_running_loop()
-        queue: asyncio.Queue = asyncio.Queue()
-
-        def _run_pipeline():
-            try:
-                for chunk in flux_pipeline.stream(initial_state):
-                    loop.call_soon_threadsafe(queue.put_nowait, ("chunk", chunk))
-            except Exception as exc:
-                loop.call_soon_threadsafe(queue.put_nowait, ("error", exc))
-            finally:
-                loop.call_soon_threadsafe(queue.put_nowait, ("done", None))
-
-        _executor = ThreadPoolExecutor(max_workers=1)
-        loop.run_in_executor(_executor, _run_pipeline)
-
-        last_heartbeat = time.monotonic()
-        _validation_passed: bool | None = None
-        _last_parity_report = None
-        _wrapper_done = False
-        try:
-            while True:
-                kind, item = await queue.get()
-                if kind == "done":
-                    break
-                if kind == "error":
-                    ts = datetime.now(timezone.utc).isoformat()
+            # ── Resolve file: uploaded content takes priority over file_path ──
+            if request.file_content:
+                ext = ".groovy" if (request.source_lang or "java").lower() == "groovy" else ".java"
+                os.makedirs(_generated_dir, exist_ok=True)
+                fd, resolved_path = tempfile.mkstemp(suffix=ext, dir=_generated_dir)
+                try:
+                    os.write(fd, request.file_content.encode("utf-8"))
+                finally:
+                    os.close(fd)
+                temp_file_path = resolved_path
+            else:
+                resolved_path = _resolve_file_path(request.file_path)
+                if not os.path.exists(resolved_path):
                     yield _sse_event("error", {
                         "migration_id": migration_id,
-                        "error": str(item),
-                        "traceback": traceback.format_exc(),
-                        "timestamp": ts,
+                        "error": f"File not found: {request.file_path}",
+                        "timestamp": now,
                     })
                     return
-                chunk = item
+
+            # ── Read and extract Java method ──
+            try:
+                with open(resolved_path, "r", encoding="utf-8", errors="replace") as f:
+                    full_java_code = f.read()
+                java_code = _extract_java_method(full_java_code, request.target_method)
+            except Exception as e:
+                yield _sse_event("error", {
+                    "migration_id": migration_id,
+                    "error": f"Failed to read file: {str(e)}",
+                    "timestamp": now,
+                })
+                return
+
+            # ── Detect Golden Fixtures ──
+            baseline_mode = request.baseline_mode
+            manifest_path = os.path.join(engine_path, "tests", "baselines", request.target_method, "_manifest.json")
+            if os.path.exists(manifest_path):
+                baseline_mode = "golden_file"
+
+            # ── Build the initial state (same shape as CLI) ──
+            initial_state = {
+                "migration_id": migration_id,
+                "file_path": resolved_path,
+                "target_method": request.target_method,
+                "java_code": java_code,
+                "source_lang": request.source_lang,
+                "source_framework": request.source_framework,
+                "neo4j_bypass": request.neo4j_bypass,
+                "call_graph_csv_path": request.call_graph_csv_path,
+                "test_payload": {},
+                "expected_legacy_output": {},
+                "formula_ir": None,
+                "pure_function_source": None,
+                "wrapped_service_source": None,
+                "candidate_source": None,
+                "test_cases": None,
+                "baseline_mode": baseline_mode,
+                "baseline_command": None,
+                "validation_results": None,
+                "parity_report": None,
+                "retry_count": 0,
+            }
+
+            # ── Emit migration_started ──
+            yield _sse_event("migration_started", {
+                "migration_id": migration_id,
+                "file_path": resolved_path,
+                "target_method": request.target_method,
+                "timestamp": now,
+            })
+
+            # ── Stream the REAL pipeline (runs in a thread to avoid blocking the event loop) ──
+            loop = asyncio.get_running_loop()
+            queue: asyncio.Queue = asyncio.Queue()
+
+            def _run_pipeline():
+                try:
+                    for chunk in flux_pipeline.stream(initial_state):
+                        loop.call_soon_threadsafe(queue.put_nowait, ("chunk", chunk))
+                except Exception as exc:
+                    loop.call_soon_threadsafe(queue.put_nowait, ("error", exc))
+                finally:
+                    loop.call_soon_threadsafe(queue.put_nowait, ("done", None))
+
+            _executor = ThreadPoolExecutor(max_workers=1)
+            loop.run_in_executor(_executor, _run_pipeline)
+
+            last_heartbeat = time.monotonic()
+            _validation_passed: bool | None = None
+            _last_parity_report = None
+            _wrapper_done = False
+            try:
+                while True:
+                    kind, item = await queue.get()
+                    if kind == "done":
+                        break
+                    if kind == "error":
+                        ts = datetime.now(timezone.utc).isoformat()
+                        yield _sse_event("error", {
+                            "migration_id": migration_id,
+                            "error": str(item),
+                            "traceback": traceback.format_exc(),
+                            "timestamp": ts,
+                        })
+                        return
+                    chunk = item
+                    ts = datetime.now(timezone.utc).isoformat()
+
+                    # LangGraph stream v1 yields dict of {node_name: state_update}
+                    for node_name, state_update in chunk.items():
+                        safe_update = _safe_state_snapshot(state_update)
+
+                        yield _sse_event("node", {
+                            "migration_id": migration_id,
+                            "node": node_name,
+                            "timestamp": ts,
+                            "state": safe_update,
+                        })
+
+                        now_mono = time.monotonic()
+                        if now_mono - last_heartbeat >= 30:
+                            yield ": heartbeat\n\n"
+                            last_heartbeat = now_mono
+
+                        # Track validation result — emit terminal events only after wrapper runs
+                        if state_update.get("validation_passed") is True:
+                            _validation_passed = True
+                            _last_parity_report = state_update.get("parity_report")
+                        elif state_update.get("validation_passed") is False:
+                            _validation_passed = False
+                            ts2 = datetime.now(timezone.utc).isoformat()
+                            yield _sse_event("migration_failed", {
+                                "migration_id": migration_id,
+                                "timestamp": ts2,
+                                "validation_passed": False,
+                                "error": state_update.get("validation_feedback") or "Validation failed",
+                                "parity_report": state_update.get("parity_report"),
+                            })
+
+                        if node_name == "wrapper":
+                            _wrapper_done = True
+                            _save_generated_files(migration_id, state_update, request.target_method)
+
+                        # Emit migration_completed only after wrapper node confirms output exists
+                        if _validation_passed and _wrapper_done:
+                            ts2 = datetime.now(timezone.utc).isoformat()
+                            yield _sse_event("migration_completed", {
+                                "migration_id": migration_id,
+                                "timestamp": ts2,
+                                "validation_passed": True,
+                                "parity_report": _last_parity_report,
+                            })
+                            _wrapper_done = False  # prevent double-emit if stream continues
+
+            except (KeyboardInterrupt, SystemExit):
+                raise
+            except (ValueError, RuntimeError) as e:
                 ts = datetime.now(timezone.utc).isoformat()
+                yield _sse_event("error", {
+                    "migration_id": migration_id,
+                    "error": str(e),
+                    "traceback": traceback.format_exc(),
+                    "timestamp": ts,
+                })
+                return
+            except Exception as e:
+                ts = datetime.now(timezone.utc).isoformat()
+                yield _sse_event("error", {
+                    "migration_id": migration_id,
+                    "error": str(e),
+                    "traceback": traceback.format_exc(),
+                    "timestamp": ts,
+                })
+                return
 
-                # LangGraph stream v1 yields dict of {node_name: state_update}
-                for node_name, state_update in chunk.items():
-                    safe_update = _safe_state_snapshot(state_update)
-
-                    yield _sse_event("node", {
-                        "migration_id": migration_id,
-                        "node": node_name,
-                        "timestamp": ts,
-                        "state": safe_update,
-                    })
-
-                    now_mono = time.monotonic()
-                    if now_mono - last_heartbeat >= 30:
-                        yield ": heartbeat\n\n"
-                        last_heartbeat = now_mono
-
-                    # Track validation result — emit terminal events only after wrapper runs
-                    if state_update.get("validation_passed") is True:
-                        _validation_passed = True
-                        _last_parity_report = state_update.get("parity_report")
-                    elif state_update.get("validation_passed") is False:
-                        _validation_passed = False
-                        ts2 = datetime.now(timezone.utc).isoformat()
-                        yield _sse_event("migration_failed", {
-                            "migration_id": migration_id,
-                            "timestamp": ts2,
-                            "validation_passed": False,
-                            "error": state_update.get("validation_feedback") or "Validation failed",
-                            "parity_report": state_update.get("parity_report"),
-                        })
-
-                    if node_name == "wrapper":
-                        _wrapper_done = True
-                        _save_generated_files(migration_id, state_update, request.target_method)
-
-                    # Emit migration_completed only after wrapper node confirms output exists
-                    if _validation_passed and _wrapper_done:
-                        ts2 = datetime.now(timezone.utc).isoformat()
-                        yield _sse_event("migration_completed", {
-                            "migration_id": migration_id,
-                            "timestamp": ts2,
-                            "validation_passed": True,
-                            "parity_report": _last_parity_report,
-                        })
-                        _wrapper_done = False  # prevent double-emit if stream continues
-
-        except (KeyboardInterrupt, SystemExit):
-            raise
-        except (ValueError, RuntimeError) as e:
-            ts = datetime.now(timezone.utc).isoformat()
-            yield _sse_event("error", {
+            # ── Emit final done event ──
+            yield _sse_event("stream_end", {
                 "migration_id": migration_id,
-                "error": str(e),
-                "traceback": traceback.format_exc(),
-                "timestamp": ts,
+                "timestamp": datetime.now(timezone.utc).isoformat(),
             })
-            return
-        except Exception as e:
-            ts = datetime.now(timezone.utc).isoformat()
-            yield _sse_event("error", {
-                "migration_id": migration_id,
-                "error": str(e),
-                "traceback": traceback.format_exc(),
-                "timestamp": ts,
-            })
-            return
 
-        # ── Emit final done event ──
-        yield _sse_event("stream_end", {
-            "migration_id": migration_id,
-            "timestamp": datetime.now(timezone.utc).isoformat(),
-        })
+        finally:
+            if temp_file_path:
+                try:
+                    os.unlink(temp_file_path)
+                except OSError:
+                    pass
 
     return StreamingResponse(
         event_generator(),

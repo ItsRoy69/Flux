@@ -6,6 +6,23 @@ AI-powered legacy code modernization engine. Extracts Java methods from monolith
 
 ---
 
+## Table of Contents
+
+- [Prerequisites](#prerequisites)
+- [Quick Start](#quick-start)
+- [Neo4j Setup](#neo4j-setup)
+- [Environment Variables](#environment-variables)
+- [Running](#running)
+- [Deployment](#deployment)
+- [Pipeline](#pipeline)
+- [Project Structure](#project-structure)
+- [Validation Tiers](#validation-tiers)
+- [CLI](#cli)
+- [API](#api)
+- [Troubleshooting](#troubleshooting)
+
+---
+
 ## Prerequisites
 
 | Tool | Version | Notes |
@@ -17,7 +34,7 @@ AI-powered legacy code modernization engine. Extracts Java methods from monolith
 
 ---
 
-## Setup
+## Quick Start
 
 ```bash
 # 1. Clone
@@ -26,7 +43,7 @@ cd Flux
 
 # 2. Environment
 cp .env.example .env
-# Edit .env — GROQ_API_KEY is required
+# Edit .env — set GROQ_API_KEY at minimum
 
 # 3. Python dependencies (venv recommended)
 python -m venv .venv
@@ -35,6 +52,163 @@ pip install -r requirements.txt
 
 # 4. Frontend dependencies
 cd flux-workspace && npm install && cd ..
+```
+
+---
+
+## Neo4j Setup
+
+Neo4j is **optional**. Without it the pipeline runs in code-only mode (no call-graph context). With it, the AST ingestion builds a dependency graph that improves LLM accuracy on complex methods.
+
+There are three ways to run Neo4j. Pick one.
+
+---
+
+### Option A — Docker (recommended for local dev)
+
+Requires Docker Desktop installed and running.
+
+```bash
+# Start Neo4j (from the repo root)
+docker-compose up -d neo4j
+
+# Verify it started
+docker logs flux-neo4j
+# Look for: "Remote interface available at http://localhost:7474/"
+```
+
+The `docker-compose.yml` already sets:
+- **HTTP browser UI:** `http://localhost:7474`
+- **Bolt port:** `7687`
+- **Username:** `neo4j`
+- **Password:** `flux_hackathon2026`
+
+Add these to your `.env`:
+
+```env
+NEO4J_URI=bolt://localhost:7687
+NEO4J_USERNAME=neo4j
+NEO4J_PASSWORD=flux_hackathon2026
+```
+
+Open `http://localhost:7474` in a browser to verify: log in with the credentials above. If you see the Neo4j browser UI, it's working.
+
+To stop: `docker-compose down`
+
+---
+
+### Option B — Neo4j Desktop (GUI, local dev)
+
+1. Download Neo4j Desktop from [neo4j.com/download](https://neo4j.com/download/)
+2. Install and open it
+3. Click **New** → **Create a local DBMS**
+4. Set a name (e.g. `flux-local`) and a password (e.g. `password`)
+5. Click **Create**, then **Start**
+6. The DBMS runs on `bolt://localhost:7687` by default
+
+Add to `.env`:
+
+```env
+NEO4J_URI=bolt://localhost:7687
+NEO4J_USERNAME=neo4j
+NEO4J_PASSWORD=your_chosen_password
+```
+
+To verify: click **Open** in Neo4j Desktop → Neo4j Browser opens. Run `RETURN 1` in the query box — if it returns `1`, it's connected.
+
+---
+
+### Option C — Neo4j AuraDB (cloud, required for deployed apps)
+
+AuraDB is Neo4j's managed cloud service. The free tier (1 GB) is enough for Flux.
+
+**Step 1 — Create a free instance**
+
+1. Go to [console.neo4j.io](https://console.neo4j.io)
+2. Sign up or log in
+3. Click **New Instance** → select **AuraDB Free**
+4. Choose a region close to your backend server
+5. Click **Create Instance**
+
+**Step 2 — Save credentials immediately**
+
+After creation, Neo4j shows a popup with your credentials. **This is the only time the password is shown.** Download the `.txt` file or copy the values now:
+
+```
+NEO4J_URI=neo4j+s://xxxxxxxx.databases.neo4j.io
+NEO4J_USERNAME=neo4j
+NEO4J_PASSWORD=<generated-password>
+```
+
+The URI scheme is `neo4j+s://` (TLS) — not `bolt://`. This is important.
+
+**Step 3 — Add to your environment**
+
+Local `.env`:
+```env
+NEO4J_URI=neo4j+s://xxxxxxxx.databases.neo4j.io
+NEO4J_USERNAME=neo4j
+NEO4J_PASSWORD=your_aura_password
+```
+
+On Render / Railway (deployed backend): add the same three variables in the service's environment settings dashboard.
+
+**Step 4 — Verify the connection**
+
+```bash
+# With your venv active
+python - <<'EOF'
+import os
+from dotenv import load_dotenv
+from neo4j import GraphDatabase
+load_dotenv()
+driver = GraphDatabase.driver(
+    os.getenv("NEO4J_URI"),
+    auth=(os.getenv("NEO4J_USERNAME"), os.getenv("NEO4J_PASSWORD"))
+)
+with driver.session() as s:
+    print(s.run("RETURN 1 AS n").single()["n"])
+driver.close()
+EOF
+# Should print: 1
+```
+
+**AuraDB notes:**
+- Free instances pause after 3 days of inactivity. Resume them from [console.neo4j.io](https://console.neo4j.io).
+- Free tier allows 1 instance. Delete it and recreate if you need a fresh database.
+- If the instance is paused, the health check fails and the pipeline short-circuits. Resume the instance or use `neo4j_bypass: true`.
+
+---
+
+### Skipping Neo4j entirely
+
+Pass `neo4j_bypass: true` in every API request, or `--neo4j-bypass` in the CLI. The pipeline skips graph ingestion and runs on the raw Java source only.
+
+```bash
+curl -N -X POST http://localhost:8000/api/migrate/stream \
+  -H "Content-Type: application/json" \
+  -d '{"file_path": "ShoppingCart.java", "target_method": "getGrandTotal", "neo4j_bypass": true}'
+```
+
+---
+
+## Environment Variables
+
+Copy `.env.example` to `.env` and fill in the values.
+
+| Variable | Required | Default | Description |
+|----------|----------|---------|-------------|
+| `GROQ_API_KEY` | **yes** | — | Groq API key — get one at [console.groq.com](https://console.groq.com) |
+| `NEO4J_URI` | no | `bolt://localhost:7687` | Neo4j connection URI. Use `neo4j+s://` for AuraDB |
+| `NEO4J_USERNAME` | no | `neo4j` | Neo4j username |
+| `NEO4J_PASSWORD` | no | — | Neo4j password — required when Neo4j is running |
+| `ALLOWED_ORIGINS` | no | `http://localhost:3000` | Comma-separated CORS origins for the backend |
+| `NEXT_PUBLIC_API_BASE` | no | `http://localhost:8000` | Backend URL the Next.js frontend calls |
+
+For the frontend, create `flux-workspace/.env.local` (not `.env`) if you need to override `NEXT_PUBLIC_API_BASE`:
+
+```env
+NEXT_PUBLIC_API_BASE=http://localhost:8000
 ```
 
 ---
@@ -51,10 +225,12 @@ python flux-engine/server.py
 cd flux-workspace && npm run dev
 ```
 
-Trigger a migration via the frontend or directly:
+Open `http://localhost:3000`. Use the upload button in the terminal UI to load any `.java` file, then type `migrate <methodName>`.
+
+Or trigger a migration directly via curl:
 
 ```bash
-# Basic — javalang AST parser
+# From a file already on the server
 curl -N -X POST http://localhost:8000/api/migrate/stream \
   -H "Content-Type: application/json" \
   -d '{
@@ -62,11 +238,19 @@ curl -N -X POST http://localhost:8000/api/migrate/stream \
     "target_method": "getGrandTotal"
   }'
 
-# Skip Neo4j (code-only mode, no graph context)
+# From raw Java source (deployed-friendly)
 curl -N -X POST http://localhost:8000/api/migrate/stream \
   -H "Content-Type: application/json" \
   -d '{
-    "file_path": "...",
+    "file_content": "public class Foo { public int bar() { return 42; } }",
+    "target_method": "bar"
+  }'
+
+# Skip Neo4j (code-only mode)
+curl -N -X POST http://localhost:8000/api/migrate/stream \
+  -H "Content-Type: application/json" \
+  -d '{
+    "file_path": "ShoppingCart.java",
     "target_method": "getGrandTotal",
     "neo4j_bypass": true
   }'
@@ -75,7 +259,7 @@ curl -N -X POST http://localhost:8000/api/migrate/stream \
 curl -N -X POST http://localhost:8000/api/migrate/stream \
   -H "Content-Type: application/json" \
   -d '{
-    "file_path": "...",
+    "file_path": "ShoppingCart.java",
     "target_method": "getGrandTotal",
     "call_graph_csv_path": "/path/to/CallGraph.csv"
   }'
@@ -83,18 +267,47 @@ curl -N -X POST http://localhost:8000/api/migrate/stream \
 
 ---
 
-## Environment Variables
+## Deployment
 
-See `.env.example` for the full template.
+### Frontend → Vercel
 
-| Variable | Required | Description |
-|----------|----------|-------------|
-| `GROQ_API_KEY` | **yes** | Groq API key for LLM calls |
-| `NEO4J_URI` | no | Neo4j URI (default: `bolt://localhost:7687`) |
-| `NEO4J_USERNAME` | no | Neo4j username (default: `neo4j`) |
-| `NEO4J_PASSWORD` | no | Neo4j password — required only if Neo4j is running |
-| `ALLOWED_ORIGINS` | no | Comma-separated CORS origins (default: `http://localhost:3000`) |
-| `NEXT_PUBLIC_API_BASE` | no | Backend URL for the frontend (default: `http://localhost:8000`) |
+1. Push repo to GitHub
+2. [vercel.com](https://vercel.com) → **New Project** → import the repo
+3. Set **Root Directory**: `flux-workspace`
+4. Add environment variable:
+   ```
+   NEXT_PUBLIC_API_BASE=https://your-backend.onrender.com
+   ```
+5. Deploy
+
+### Backend → Render
+
+FastAPI with SSE and LangGraph runs as a persistent process — not suitable for serverless. Use Render or Railway.
+
+**Render setup:**
+
+| Setting | Value |
+|---------|-------|
+| Runtime | Python 3.11 |
+| Root Directory | *(leave blank)* |
+| Build Command | `pip install -r requirements.txt` |
+| Start Command | `cd flux-engine && python server.py` |
+
+**Environment variables on Render:**
+
+```
+GROQ_API_KEY=gsk_...
+ALLOWED_ORIGINS=https://your-app.vercel.app
+NEO4J_URI=neo4j+s://xxxxxxxx.databases.neo4j.io
+NEO4J_USERNAME=neo4j
+NEO4J_PASSWORD=your_aura_password
+```
+
+Render free tier sleeps after 15 min inactivity (30s cold start). Use the $7/mo plan to avoid sleep.
+
+### Neo4j → AuraDB
+
+See [Option C](#option-c--neo4j-auradb-cloud-required-for-deployed-apps) above.
 
 ---
 
@@ -141,9 +354,9 @@ Flux/
 │       ├── app/             # Next.js app router
 │       └── components/      # FluxDesktop, WindowManager, DynamicIsland, FluxWindow
 │
-├── ofbiz-framework/         # Migration source (Apache OFBiz)
-├── .env.example             # Environment variable template  ← copy this to .env
-├── docker-compose.yml
+├── ofbiz-framework/         # Migration source (Apache OFBiz Java)
+├── .env.example             # Environment variable template — copy to .env
+├── docker-compose.yml       # Neo4j + Postgres for local dev
 └── requirements.txt
 ```
 
@@ -156,22 +369,6 @@ Flux/
 **T3 — Golden fixtures:** Runs 7 fixtures from `baselines/getGrandTotal/`. Decimal-normalized comparison with tolerance. Known issue: fixtures with percentage adjustments currently fail due to LLM rounding differences.
 
 **Shadow:** LLM's own generated test cases are cross-checked against the implementation. Catches hallucinated expected values.
-
----
-
-## Troubleshooting
-
-**Server exits immediately** — `GROQ_API_KEY` missing. Check `.env`.
-
-**Frontend can't reach backend** — set `NEXT_PUBLIC_API_BASE` in `flux-workspace/.env.local`.
-
-**Neo4j errors in logs** — Neo4j is optional. Pass `"neo4j_bypass": true` in the POST body or `--neo4j-bypass` in the CLI to run without it.
-
-**javalang parse error in logs** — javalang supports Java 8 syntax only. For Java 9+ codebases, use `--call-graph-csv` with a pre-generated OpenRewrite `CallGraph.csv` to bypass the javalang parser.
-
-**SSE hangs with no events** — check server terminal for a Python traceback. Server sends heartbeats every 30s; silence beyond that means an internal crash.
-
-**Groq model discovery slow on startup** — LLM init is lazy; the HTTP call fires on the first actual migration, not at server start. Cold start on first migration is normal (~1–2s extra).
 
 ---
 
@@ -214,10 +411,36 @@ python flux-cli/flux.py plan --dir ofbiz-framework --output dashboard/data
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `file_path` | string | required | Java source path (basename resolved automatically) |
+| `file_path` | string | `""` | Java source path on the server (basename resolved automatically). Ignored if `file_content` is set |
+| `file_content` | string | `null` | Raw Java/Groovy source code sent directly. Takes priority over `file_path`. Use this from the browser or deployed frontend |
 | `target_method` | string | required | Method name to migrate |
 | `source_lang` | string | `"java"` | Parser plugin (`java`, `groovy`) |
 | `source_framework` | string | `"ofbiz"` | Framework rules (`ofbiz`, `swing_java`, `spring_boot`) |
 | `neo4j_bypass` | bool | `false` | Skip Neo4j health gate; run code-only mode |
 | `call_graph_csv_path` | string | `null` | Path to OpenRewrite `CallGraph.csv` for high-accuracy AST |
 | `baseline_mode` | string | `"provisional"` | Validation oracle (`provisional`, `golden_file`, `approved`) |
+
+---
+
+## Troubleshooting
+
+**Server exits immediately** — `GROQ_API_KEY` missing or invalid. Check `.env`.
+
+**Frontend can't reach backend** — set `NEXT_PUBLIC_API_BASE` in `flux-workspace/.env.local`. On Vercel, set it as an environment variable in the project settings.
+
+**Neo4j health check fails** — three possible causes:
+1. Neo4j not running locally → `docker-compose up -d neo4j`
+2. Wrong credentials → check `NEO4J_USERNAME` and `NEO4J_PASSWORD` in `.env`
+3. AuraDB instance paused → resume it at [console.neo4j.io](https://console.neo4j.io)
+
+To bypass Neo4j and run anyway: pass `"neo4j_bypass": true` in the request body, or `--neo4j-bypass` in the CLI.
+
+**`File not found` error in the UI** — the backend cannot find the Java file on its filesystem. On a deployed server, use the file upload button in the terminal UI instead of typing a file path. The uploaded file is sent as raw content and does not need to exist on the server.
+
+**javalang parse error in logs** — javalang supports Java 8 syntax only. For Java 9+ codebases, use `--call-graph-csv` with a pre-generated OpenRewrite `CallGraph.csv` to bypass the javalang parser.
+
+**SSE hangs with no events** — check the server terminal for a Python traceback. Server sends heartbeats every 30s; silence beyond that means an internal crash.
+
+**Groq model discovery slow on first request** — LLM init is lazy; the HTTP call fires on the first actual migration, not at server start. Cold start on first migration is normal (~1–2s extra).
+
+**AuraDB instance paused** — free AuraDB instances pause after 3 days without a connection. Log in to [console.neo4j.io](https://console.neo4j.io), find your instance, click **Resume**. It takes ~30s to wake up.

@@ -141,12 +141,14 @@ function formatEvent(evt: MigrationEvent): { color: string; title: string; lines
 export function CliApp() {
   const { state, startMigration } = useMigration();
   const [input, setInput] = useState("");
-  
+  const [uploadedFile, setUploadedFile] = useState<{ name: string; content: string } | null>(null);
+
   // History now just holds raw elements to render sequentially
   const [history, setHistory] = useState<React.ReactNode[]>([]);
-  
+
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   // Auto-scroll
   useEffect(() => {
@@ -160,6 +162,24 @@ export function CliApp() {
     const handler = () => setHistory([]);
     window.addEventListener('flux:clear-terminal', handler);
     return () => window.removeEventListener('flux:clear-terminal', handler);
+  }, []);
+
+  const handleFileChange = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      const content = ev.target?.result as string;
+      setUploadedFile({ name: file.name, content });
+      setHistory(h => [...h, (
+        <div key={h.length} className="py-1 pl-4" style={{ color: C.green }}>
+          Loaded: {file.name} ({(content.length / 1024).toFixed(1)} KB) — type <span style={{ color: C.cyan }}>migrate &lt;method&gt;</span> to run
+        </div>
+      )]);
+    };
+    reader.readAsText(file);
+    // reset so the same file can be re-selected
+    e.target.value = "";
   }, []);
 
   // Handle clicking anywhere to focus input
@@ -210,28 +230,73 @@ export function CliApp() {
         responseNode = (
           <div key={history.length + "_res"} className="py-2 pl-4" style={{ color: C.text }}>
             <div className="font-semibold mb-2" style={{ color: C.cyan }}>Flux CLI (v1.0.0)</div>
-            <div className="grid grid-cols-[130px_1fr] gap-x-3 gap-y-1">
+            <div className="grid grid-cols-[180px_1fr] gap-x-3 gap-y-1">
+              <span style={{ color: C.blue }}>migrate &lt;method&gt;</span>
+              <span style={{ color: C.dim }}>Migrate uploaded file's method (use upload button ↑)</span>
               <span style={{ color: C.blue }}>migrate &lt;file&gt; &lt;method&gt;</span>
-              <span style={{ color: C.dim }}>Run migration pipeline on a Java method</span>
+              <span style={{ color: C.dim }}>Migrate by server-side file path (local dev only)</span>
               <span style={{ color: C.blue }}>migrate &lt;file&gt; &lt;method&gt; --csv &lt;path&gt;</span>
               <span style={{ color: C.dim }}>Use OpenRewrite CallGraph.csv for high-accuracy AST</span>
-              <span style={{ color: C.blue }}>migrate</span>
-              <span style={{ color: C.dim }}>Run with default: ShoppingCart.java / getGrandTotal</span>
               <span style={{ color: C.blue }}>clear / clr</span>
               <span style={{ color: C.dim }}>Clear terminal output</span>
               <span style={{ color: C.blue }}>help</span>
               <span style={{ color: C.dim }}>Show this help message</span>
             </div>
             <div className="mt-3 text-[11px]" style={{ color: C.dim }}>
-              {'File accepts a short name (e.g. ShoppingCart.java) — engine resolves the full path automatically.'}
+              Upload any .java file with the button above, then: migrate getGrandTotal
             </div>
           </div>
         );
       } else if ((base === "flux" && parts[1] === "migrate") || base === "migrate") {
         const offset = base === "migrate" ? 1 : 2;
-        const file   = parts[offset]     || "ofbiz-framework/applications/order/src/main/java/org/apache/ofbiz/order/shoppingcart/ShoppingCart.java";
-        const method = parts[offset + 1] || "getGrandTotal";
-        const rest   = parts.slice(offset + 2);
+        // If only one non-flag token after "migrate", treat it as the method (use uploaded file)
+        const hasUpload = !!uploadedFile;
+        const firstArg = parts[offset];
+        const secondArg = parts[offset + 1];
+
+        let file: string;
+        let method: string;
+        let restOffset: number;
+
+        if (!firstArg) {
+          // bare "migrate" with no args
+          if (hasUpload) {
+            file = uploadedFile!.name;
+            method = "getGrandTotal";
+            restOffset = offset;
+          } else {
+            file = "ofbiz-framework/applications/order/src/main/java/org/apache/ofbiz/order/shoppingcart/ShoppingCart.java";
+            method = "getGrandTotal";
+            restOffset = offset;
+          }
+        } else if (!secondArg || secondArg.startsWith("--")) {
+          // single token — it's the method; use uploaded file
+          if (hasUpload) {
+            file = uploadedFile!.name;
+            method = firstArg;
+            restOffset = offset + 1;
+          } else {
+            // no file uploaded and no path given
+            responseNode = (
+              <div key={history.length + "_res"} className="py-1" style={{ color: C.red }}>
+                No file uploaded. Use the upload button to load a .java file first, or provide a path: migrate &lt;file&gt; &lt;method&gt;
+              </div>
+            );
+            setHistory(h => {
+              const next = [...h, currentCmdNode];
+              if (responseNode) next.push(responseNode);
+              return next;
+            });
+            return;
+          }
+        } else {
+          // two tokens — file path + method (original behaviour)
+          file = firstArg;
+          method = secondArg;
+          restOffset = offset + 2;
+        }
+
+        const rest = parts.slice(restOffset);
         let csvPath: string | undefined;
         for (let i = 0; i < rest.length; i++) {
           if (rest[i] === "--csv" && rest[i + 1]) {
@@ -239,7 +304,14 @@ export function CliApp() {
             i++;
           }
         }
-        startMigration(file, method, csvPath ? { callGraphCsvPath: csvPath } : undefined);
+
+        const opts = {
+          ...(csvPath ? { callGraphCsvPath: csvPath } : {}),
+          ...(uploadedFile && file === uploadedFile.name
+            ? { fileContent: uploadedFile.content, fileName: uploadedFile.name }
+            : {}),
+        };
+        startMigration(file, method, Object.keys(opts).length ? opts : undefined);
       } else {
         responseNode = (
           <div key={history.length + "_res"} className="py-1" style={{ color: C.red }}>
@@ -254,7 +326,7 @@ export function CliApp() {
         return next;
       });
     },
-    [input, startMigration, history]
+    [input, startMigration, history, uploadedFile]
   );
 
   return (
@@ -333,14 +405,43 @@ export function CliApp() {
         )}
 
         {/* Active Inline Prompt Line */}
-        <div className="flex items-center mt-4 mb-2">
+        <div className="flex items-center mt-4 mb-2 gap-2">
+          {/* Hidden file input */}
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".java,.groovy"
+            className="hidden"
+            onChange={handleFileChange}
+          />
+
           {state.status === "running" ? (
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-3 flex-1">
               <div className="w-4 h-4 border-2 border-t-transparent rounded-full animate-spin" style={{ borderColor: C.blue, borderTopColor: "transparent" }} />
               <span style={{ color: C.blue }} className="font-medium">Waiting for {state.currentNode ?? "..."}</span>
             </div>
           ) : (
-            <div className="flex items-center w-full">
+            <div className="flex items-center w-full gap-2">
+              {/* Upload button */}
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                title={uploadedFile ? `Loaded: ${uploadedFile.name}` : "Upload a .java file"}
+                className="shrink-0 flex items-center gap-1.5 px-2 py-0.5 rounded text-[11px] font-medium transition-colors"
+                style={{
+                  background: uploadedFile ? "rgba(0,230,118,0.12)" : "rgba(255,255,255,0.06)",
+                  color: uploadedFile ? C.green : C.dim,
+                  border: `1px solid ${uploadedFile ? C.green + "40" : "rgba(255,255,255,0.1)"}`,
+                }}
+              >
+                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                  <polyline points="17 8 12 3 7 8"/>
+                  <line x1="12" y1="3" x2="12" y2="15"/>
+                </svg>
+                {uploadedFile ? uploadedFile.name : "upload .java"}
+              </button>
+
               <Prompt />
               <form onSubmit={handleSubmit} className="flex-1">
                 <input

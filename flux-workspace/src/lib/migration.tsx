@@ -73,6 +73,8 @@ export interface MigrationState {
 
 export interface MigrationOptions {
   callGraphCsvPath?: string;
+  fileContent?: string;  // raw Java/Groovy source; if set, file_path is ignored by the server
+  fileName?: string;     // display name shown in the terminal
 }
 
 interface MigrationContextValue {
@@ -153,7 +155,8 @@ export function MigrationProvider({ children }: { children: React.ReactNode }) {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
-              file_path: filePath,
+              file_path: options?.fileContent ? "" : filePath,
+              ...(options?.fileContent ? { file_content: options.fileContent } : {}),
               target_method: targetMethod,
               ...(options?.callGraphCsvPath
                 ? { call_graph_csv_path: options.callGraphCsvPath }
