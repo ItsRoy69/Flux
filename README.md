@@ -235,6 +235,7 @@ Open `http://localhost:3000`. The terminal UI accepts these commands:
 |---------|-------------|
 | `upload` / `load` | Open OS file picker — select a single `.java` or `.groovy` file |
 | `ingest` | Open directory picker — indexes **all** `.java` files into Neo4j for rich call-graph context |
+| `methods` | List every method name indexed in the active graph |
 | `status` | Show loaded file and active graph stats |
 | `eject` | Unload the current file and clear the active graph |
 
@@ -264,21 +265,26 @@ Indexing 47 files into Neo4j graph...
 [✓] Graph built: 44 files, 312 methods indexed
     graph_id: graph-a1b2c3d4
 
-# 2. Load the specific file containing the method to migrate
+# 2. Browse what got indexed
+flux in ~/sandbox ❯ methods
+312 methods indexed in graph-a1b2c3d4:
+· authenticate  · checkBalance  · deposit  · login  · withdraw ...
+
+# 3. Load the specific file containing the method to migrate
 flux in ~/sandbox ❯ upload
 [file picker — select Login.java]
 [✓] Loaded: Login.java (12.4 KB)
 
-# 3. Migrate (method must exist in the loaded file)
+# 4. Migrate (method must exist in the loaded file)
 flux in ~/sandbox ❯ migrate authenticate
 [pipeline streams: NEO4J_HEALTH → AST_DISCOVERY → LOGIC_EXTRACTION → ...]
 SHADOW_VALIDATOR: PASS 2/2 tiers
 
-# 4. Optional: use your own Groq API key + model
+# 5. Optional: use your own Groq API key + model
 flux in ~/sandbox ❯ settings
 [modal opens — paste key, pick model]
 
-# 5. Next method
+# 6. Next method — eject and reload a different file
 flux in ~/sandbox ❯ eject
 flux in ~/sandbox ❯ upload
 flux in ~/sandbox ❯ migrate processRefund
@@ -462,6 +468,7 @@ python flux-cli/flux.py plan --dir ofbiz-framework --output dashboard/data
 |--------|----------|-------------|
 | `POST` | `/api/migrate/stream` | Run migration pipeline (SSE stream) |
 | `POST` | `/api/ingest/directory` | Pre-ingest a directory of Java files into Neo4j; returns `graph_id` |
+| `GET`  | `/api/graph/{graph_id}/methods` | List all method names indexed under a graph (used by `methods` command) |
 | `GET`  | `/api/health` | Liveness probe |
 | `GET`  | `/api/migrate/{id}/files` | List generated files for a completed migration |
 | `GET`  | `/api/migrate/{id}/code/function` | Download generated pure function `.py` |
