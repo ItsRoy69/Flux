@@ -14,10 +14,9 @@ from langchain_openai import ChatOpenAI
 
 
 _GROQ_PREFERRED = [
-    "llama-3.3-70b-versatile",
-    "llama-3.1-70b-versatile",
     "meta-llama/llama-4-maverick-17b-128e-instruct",
     "meta-llama/llama-4-scout-17b-16e-instruct",
+    "llama-3.3-70b-versatile",
     "llama3-70b-8192",
     "mixtral-8x7b-32768",
     "gemma2-9b-it",
@@ -25,34 +24,55 @@ _GROQ_PREFERRED = [
 ]
 _GROQ_SKIP = ("prompt-guard", "whisper", "orpheus", "safeguard")
 
-# Cache discovered model per API key (keyed by first-8 chars of sha256 to avoid storing keys)
+# Known-decommissioned models — maintained at runtime; seeded with confirmed dead models
+_GROQ_DECOMMISSIONED: set[str] = {
+    "llama-3.1-70b-versatile",
+    "llama-3.1-70b-specdec",
+    "llama-3.2-90b-vision-preview",
+    "llama-3.2-11b-vision-preview",
+}
+
+# Cache discovered model per API key (keyed by sha256 prefix to avoid storing raw keys)
 _groq_model_cache: dict[str, str] = {}
 _groq_cache_lock = threading.Lock()
 
 
-def _pick_groq_model(api_key: str | None = None) -> str:
-    """Return the best available Groq model for the given API key, with per-key caching."""
-    cache_key = hashlib.sha256((api_key or "").encode()).hexdigest()[:16]
+def _groq_cache_key(api_key: str | None) -> str:
+    return hashlib.sha256((api_key or "").encode()).hexdigest()[:16]
+
+
+def _invalidate_groq_cache(api_key: str | None) -> None:
     with _groq_cache_lock:
-        if cache_key in _groq_model_cache:
-            return _groq_model_cache[cache_key]
+        _groq_model_cache.pop(_groq_cache_key(api_key), None)
+
+
+def _pick_groq_model(api_key: str | None = None) -> str:
+    """Return the best available non-decommissioned Groq model, with per-key caching."""
+    ck = _groq_cache_key(api_key)
+    with _groq_cache_lock:
+        cached = _groq_model_cache.get(ck)
+    if cached and cached not in _GROQ_DECOMMISSIONED:
+        return cached
 
     try:
         from groq import Groq as _Groq
         client = _Groq(api_key=api_key) if api_key else _Groq()
         available = {m.id for m in client.models.list().data}
-        chat_models = {m for m in available if not any(p in m for p in _GROQ_SKIP)}
-        print(f"[Groq] Available chat models: {sorted(chat_models)}")
+        chat_models = {
+            m for m in available
+            if not any(p in m for p in _GROQ_SKIP) and m not in _GROQ_DECOMMISSIONED
+        }
+        print(f"[Groq] Available chat models (filtered): {sorted(chat_models)}")
         chosen = next((m for m in _GROQ_PREFERRED if m in chat_models), None)
         if not chosen:
-            chosen = next(iter(chat_models), next(iter(available), "llama-3.1-8b-instant"))
+            chosen = next(iter(chat_models), "llama-3.1-8b-instant")
         print(f"[Groq] Selected model: {chosen}")
     except Exception as e:
         chosen = "llama-3.1-8b-instant"
         print(f"[Groq] Model discovery failed ({e}), defaulting to {chosen}")
 
     with _groq_cache_lock:
-        _groq_model_cache[cache_key] = chosen
+        _groq_model_cache[ck] = chosen
     return chosen
 
 _PROVIDERS = ("groq", "anthropic", "openai", "mistral", "deepseek")
@@ -68,14 +88,16 @@ _PROVIDER_DEFAULTS = {
 # Model name prefixes that are Groq-specific — reject them for other providers
 _GROQ_MODEL_HINTS = ("llama", "mixtral", "gemma", "whisper", "meta-llama", "llama3")
 
-def _resolve_model(model: str | None, provider: str) -> str:
-    """Return a safe model name for the given provider, ignoring stale cross-provider values."""
-    default = _PROVIDER_DEFAULTS.get(provider, "")
+def _resolve_model(model: str | None, provider: str) -> str | None:
+    """Return a safe model name for the given provider, or None to trigger auto-discovery."""
     if not model:
-        return default
+        return None
     if provider != "groq" and any(model.lower().startswith(h) for h in _GROQ_MODEL_HINTS):
-        print(f"[!] Model '{model}' looks like a Groq model — ignoring for provider '{provider}', using default '{default}'")
-        return default
+        print(f"[!] Model '{model}' is Groq-specific — ignoring for provider '{provider}'")
+        return None
+    if provider == "groq" and model in _GROQ_DECOMMISSIONED:
+        print(f"[!] Model '{model}' is decommissioned — triggering auto-discovery")
+        return None
     return model
 
 
@@ -88,8 +110,7 @@ def _make_llm(api_key: str | None = None, model: str | None = None, provider: st
     p = (provider or "groq").lower()
     m = _resolve_model(model, p)
     if p == "groq":
-        # If user didn't specify a model, discover the best one available for their key
-        groq_model = m if m else _pick_groq_model(api_key)
+        groq_model = m or _pick_groq_model(api_key)
         return ChatGroq(model=groq_model, temperature=0.1, api_key=api_key)
     elif p == "anthropic":
         from langchain_anthropic import ChatAnthropic
@@ -216,13 +237,14 @@ def discovery_node(state: FluxState) -> FluxState:
     3. Output ONLY the raw JSON object inside the markdown code block. Do not output any conversational text before or after it.
     """)
 
-    chain = prompt | _make_llm(state.get("groq_api_key"), state.get("llm_model"), state.get("llm_provider"))
-
     max_retries = 3
     parsed_json = None
     response = None
+    _api_key = state.get("groq_api_key")
+    _provider = state.get("llm_provider")
     for attempt in range(max_retries):
         try:
+            chain = prompt | _make_llm(_api_key, state.get("llm_model"), _provider)
             try:
                 response = chain.invoke({
                     "target_method":       state["target_method"],
@@ -233,7 +255,12 @@ def discovery_node(state: FluxState) -> FluxState:
                     "deps_str":            deps_str,
                 })
             except Exception as invoke_err:
+                err_str = str(invoke_err).lower()
                 print(f"[-] chain.invoke() failed on attempt {attempt+1}: {invoke_err}")
+                if "decommissioned" in err_str or "model_not_found" in err_str:
+                    if (_provider or "groq") == "groq":
+                        _invalidate_groq_cache(_api_key)
+                        print(f"[Groq] Cache invalidated — will re-discover model on next attempt")
                 if attempt == max_retries - 1:
                     raise
                 continue
@@ -469,36 +496,43 @@ def architecture_node(state: FluxState) -> FluxState:
     {lang_output}
     """)
     
-    chain = prompt | _make_llm(state.get("groq_api_key"), state.get("llm_model"), state.get("llm_provider"))
-
     # Sanitize logic_json: replace curly/smart quotes with straight equivalents
-    # so the LLM doesn't copy them into Python string literals (invalid syntax)
-    raw_logic = state.get("logic_json") or ""
+    # so the LLM doesn’t copy them into Python string literals (invalid syntax)
+    raw_logic = state.get(“logic_json”) or “”
     logic_json_clean = (
         raw_logic
-        .replace("‘", "'").replace("’", "'")   # left/right single curly quotes
-        .replace("“", '"').replace("”", '"')   # left/right double curly quotes
-        .replace("′", "'")                          # prime (used as apostrophe)
+        .replace(“’”, “’”).replace(“’”, “’”)   # left/right single curly quotes
+        .replace(“””, ‘”’).replace(“””, ‘”’)   # left/right double curly quotes
+        .replace(“′”, “’”)                          # prime (used as apostrophe)
     )
 
     invoke_vars: dict = {
-        "logic_json": logic_json_clean,
-        "feedback_section": feedback_section,
-        "deps_str": deps_str,
+        “logic_json”: logic_json_clean,
+        “feedback_section”: feedback_section,
+        “deps_str”: deps_str,
     }
-    if target_lang == "python":
-        invoke_vars["golden_contract_section"] = golden_contract_section
-        invoke_vars["framework_specific_rules"] = framework_specific_rules
+    if target_lang == “python”:
+        invoke_vars[“golden_contract_section”] = golden_contract_section
+        invoke_vars[“framework_specific_rules”] = framework_specific_rules
+
+    _api_key = state.get(“groq_api_key”)
+    _provider = state.get(“llm_provider”)
     try:
+        chain = prompt | _make_llm(_api_key, state.get(“llm_model”), _provider)
         response = chain.invoke(invoke_vars)
     except Exception as e:
-        print(f"[!] Architecture chain.invoke() failed: {e}")
+        err_str = str(e).lower()
+        print(f”[!] Architecture chain.invoke() failed: {e}”)
+        if “decommissioned” in err_str or “model_not_found” in err_str:
+            if (_provider or “groq”) == “groq”:
+                _invalidate_groq_cache(_api_key)
+                print(“[Groq] Cache invalidated after decommissioned model error”)
         return {
-            "pure_function_source": "",
-            "candidate_source": "",
-            "generated_python": "",
-            "retry_count": attempt,
-            "error": f"LLM invocation failed: {e}",
+            “pure_function_source”: “”,
+            “candidate_source”: “”,
+            “generated_python”: “”,
+            “retry_count”: attempt,
+            “error”: f”LLM invocation failed: {e}”,
         }
 
     code_lang = target_lang if target_lang in ("go", "typescript") else "python"
