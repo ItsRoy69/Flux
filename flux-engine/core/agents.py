@@ -496,6 +496,50 @@ def architecture_node(state: FluxState) -> FluxState:
       Example payload for login(email): `{"sub": request.get("email"), "role": "user"}` (no timestamps).
         """
 
+    # Detect nested DTO key — inject a concrete extraction instruction rather than
+    # a generic rule the LLM can misread.  Scans actual test_cases payloads first,
+    # falls back to top-level test_payload.
+    _nested_dto_key: str | None = None
+    for _tc in state.get("test_cases", []):
+        _pl = (_tc or {}).get("payload", {})
+        if isinstance(_pl, dict):
+            _nk = [k for k, v in _pl.items() if isinstance(v, dict)]
+            if _nk:
+                _nested_dto_key = _nk[0]
+                break
+    if _nested_dto_key is None:
+        _tp = state.get("test_payload")
+        if isinstance(_tp, dict):
+            _nk = [k for k, v in _tp.items() if isinstance(v, dict)]
+            if _nk:
+                _nested_dto_key = _nk[0]
+
+    if _nested_dto_key:
+        _dto_note_py = (
+            f'    - CONCRETE NESTED DTO [MANDATORY — NOT OPTIONAL]: '
+            f'The actual test payload for `{state["target_method"]}` has key "{_nested_dto_key}" = a NESTED DICT.\n'
+            f'      FIRST statement in your function body MUST be:\n'
+            f'          inner = request.get("{_nested_dto_key}", {{{{}}}})\n'
+            f'      Read ALL input fields (title, description, venue, guest_count, budget_estimate,\n'
+            f'      checklist, ai_suggestions, etc.) from `inner`:\n'
+            f'          title = inner.get("title", "")\n'
+            f'          checklist = inner.get("checklist", [])\n'
+            f'      NEVER call request.get("title", ...) or any inner field from top-level `request`.\n'
+            f'      These fields DO NOT EXIST at the top level. They are inside request["{_nested_dto_key}"].\n'
+            f'      This is a concrete fact about this specific payload, not a hypothetical guideline.'
+        )
+    else:
+        _dto_note_py = (
+            '    - NESTED DTO RULE (CRITICAL): Inspect the test_payload in the business logic JSON. '
+            'If ANY key in the test_payload has a dict as its value '
+            '(a DTO/sub-object — e.g. a "request" key containing event fields, or a "params" key containing form fields), '
+            'you MUST extract that inner dict first before reading its fields:\n'
+            '          inner = request.get("<dto_key>", {{}})\n'
+            '          field = inner.get("<field_name>", default)\n'
+            '      NEVER read nested fields directly from top-level `request` — they live one level deeper. '
+            'This applies to ALL nested dict values: strings, lists, decimals, booleans alike.'
+        )
+
     safe_method_name = state['target_method'].replace("<", "").replace(">", "").replace("-", "_")
 
     # Language-specific constraints and output instructions
@@ -548,10 +592,7 @@ def architecture_node(state: FluxState) -> FluxState:
     - RESPONSE CONTRACT RULE: Return ALL output fields described by the business logic schema, using stable snake_case names. Preserve every component even when its value is zero. If a required field like `id` or `token` cannot be derived from the input, generate it deterministically: use `import uuid; str(uuid.uuid4())` for ID fields, or a hash of the inputs for reproducibility.
     - PRIMITIVE WRAPPING RULE (CRITICAL): If the original Java method returns a primitive or String (e.g. String, int, boolean, double), your Python function MUST still return a dict. The required dict key name IS the left-hand variable name in the IR Formula (e.g. if the IR says `character = ...`, return `dict(character=value)`). NEVER return a bare string, int, or bool. If the IR has no formula, use the field name from the output schema; as last resort use key "result".
     - SCOPE RULE (CRITICAL): The JSON schema shown below is context for YOU to read — it is NOT a Python variable. NEVER write `logic_json` as a variable name in your function body. The only parameter your function receives is `request` (a dict). Read all input values from `request.get(...)`.
-    - NESTED DTO RULE (CRITICAL): Inspect the test_payload in the business logic JSON. If ANY key in the test_payload has a dict as its value (a DTO/sub-object — e.g. a "request" key containing event fields, or a "params" key containing form fields), you MUST extract that inner dict first before reading its fields:
-        inner = request.get("<dto_key>", {{{{}}}})
-        field = inner.get("<field_name>", default)
-      NEVER read nested fields directly from the top-level `request` parameter — they will always be absent (None/"") because they live one level deeper. This applies to ALL nested dict values: strings, lists, decimals, booleans alike.
+    {_dto_note_py}
     - PASSTHROUGH RULE: If the method's logic is to update or return an entity's fields (e.g. updateEvent, updateOrder), your function MUST read ALL fields from the nested DTO and return them in the output dict with snake_case keys. Do NOT omit list fields (e.g. checklist, ai_suggestions) or numeric fields (e.g. budget_estimate, guest_count).
     - TDD DEBUGGING RULE: If you are retrying because a previous attempt failed validation, look extremely closely at the `validation_feedback`. The feedback will now include the exact `Input Payload` that caused the failure, the legacy `Expected Trace` (intermediate math steps), and the specific `Differences`. Use this concrete data to trace your code's execution, identify exactly why your logic calculated the wrong value for that payload, and fix the bug in your next version.
     {{framework_specific_rules}}
