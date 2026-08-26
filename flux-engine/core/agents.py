@@ -228,7 +228,9 @@ def discovery_node(state: FluxState) -> FluxState:
             "formula_terms must list ONLY output fields, never request DTO fields. "
             "Provide at least one SUCCESS test case whose expected_output has no 'error' key. "
             "For JWT extractEmail, the payload must contain a token whose payload.sub matches expected result. "
-            "For JWT generateToken/login, do not put iat/exp in expected output; wrap the token as {{result: <deterministic token or email>}}."
+            "For JWT generateToken/login, do not put iat/exp in expected output; wrap the token as {{result: <deterministic token or email>}}. "
+            "For list-returning methods (e.g. getUserEvents, findAll), expected_output MUST be {{\"result\": [<item1>, <item2>, ...]}} — a dict with key 'result' whose value is the list. "
+            "The test_payload MUST include the backing collection (e.g. 'events' list) so the function can filter it without a real database."
         ),
     }
     framework_instruction = _framework_boilerplate.get(
@@ -292,6 +294,11 @@ def discovery_node(state: FluxState) -> FluxState:
     _api_key = state.get("groq_api_key")
     _provider = state.get("llm_provider")
     for attempt in range(max_retries):
+        if attempt > 0:
+            import time as _time
+            _backoff = min(2 ** attempt, 16)
+            print(f"[Discovery] Retry attempt {attempt+1} — backing off {_backoff}s...")
+            _time.sleep(_backoff)
         try:
             chain = prompt | _make_llm(_api_key, state.get("llm_model"), _provider)
             try:
@@ -324,6 +331,8 @@ def discovery_node(state: FluxState) -> FluxState:
                 if attempt == max_retries - 1:
                     raise
                 continue
+            if not response.content or not response.content.strip():
+                raise json.JSONDecodeError("LLM returned empty response", "", 0)
             raw_block = extract_code_block(response.content, "json")
             if raw_block is None:
                 raise json.JSONDecodeError("No ```json``` fence found in LLM response", response.content, 0)
@@ -575,7 +584,7 @@ def architecture_node(state: FluxState) -> FluxState:
     - PRIMITIVE WRAPPING RULE (CRITICAL): If the original Java method returns a primitive or String, wrap the single value in the returned map using key "result". Never return a bare value.
     - SCOPE RULE (CRITICAL): The JSON schema shown is context for you to read — it is NOT a Go variable. NEVER write `logicJson` as a variable name in your function. Read all inputs from the `request` map only.
     - NESTED DTO RULE (CRITICAL): If the test_payload in the logic JSON contains a key whose value is itself a map (a DTO sub-object, e.g. "request" containing event fields), extract that inner map first: `inner, _ := request["<dto_key>"].(map[string]interface{{{{}}}})` then read fields from `inner`. NEVER read nested fields directly from the top-level `request` map.
-    - PASSTHROUGH RULE: If the method updates or returns an entity's fields, read and return ALL fields from the nested DTO, including list fields and numeric fields, with snake_case keys.
+    - PASSTHROUGH RULE: If the method creates, updates, or returns an entity's fields (e.g. createEvent, createOrder, updateEvent, updateOrder), read and return ALL fields from the nested DTO, including list fields and numeric fields, with snake_case keys.
     - TDD DEBUGGING RULE: If retrying after validation failure, carefully read the feedback and fix the logic.
     """
         lang_output = "Output ONLY valid Go code wrapped in a ```go``` block. Do not include markdown explanations."
@@ -591,7 +600,7 @@ def architecture_node(state: FluxState) -> FluxState:
     - PRIMITIVE WRAPPING RULE (CRITICAL): If the original Java method returns a primitive or String, wrap the single value in the returned object using key "result". Never return a bare string, number, or boolean.
     - SCOPE RULE (CRITICAL): The JSON schema shown is context for you to read — it is NOT a JavaScript variable. NEVER write `logic_json` as a variable name in your function. Read all inputs from the `request` parameter only.
     - NESTED DTO RULE (CRITICAL): If the test_payload in the logic JSON contains a key whose value is itself an object (a DTO sub-object, e.g. "request" containing event fields), extract that inner object first: `const inner = (request["<dto_key>"] as Record<string, unknown>) || {{{{}}}};` then read fields from `inner`. NEVER read nested fields directly from the top-level `request` parameter.
-    - PASSTHROUGH RULE: If the method updates or returns an entity's fields, read and return ALL fields from the nested DTO, including array fields and numeric fields, with snake_case keys.
+    - PASSTHROUGH RULE: If the method creates, updates, or returns an entity's fields (e.g. createEvent, createOrder, updateEvent, updateOrder), read and return ALL fields from the nested DTO, including array fields and numeric fields, with snake_case keys.
     - TDD DEBUGGING RULE: If retrying after validation failure, carefully read the feedback and fix the logic.
     """
         lang_output = "Output ONLY valid TypeScript code wrapped in a ```typescript``` block. Do not include markdown explanations."
@@ -613,7 +622,15 @@ def architecture_node(state: FluxState) -> FluxState:
     - PRIMITIVE WRAPPING RULE (CRITICAL): If the original Java method returns a primitive or String (e.g. String, int, boolean, double), your Python function MUST still return a dict. The required dict key name IS the left-hand variable name in the IR Formula (e.g. if the IR says `character = ...`, return `dict(character=value)`). NEVER return a bare string, int, or bool. If the IR has no formula, use the field name from the output schema; as last resort use key "result".
     - SCOPE RULE (CRITICAL): The JSON schema shown below is context for YOU to read — it is NOT a Python variable. NEVER write `logic_json` as a variable name in your function body. The only parameter your function receives is `request` (a dict). Read all input values from `request.get(...)`.
     {_dto_note_py}
-    - PASSTHROUGH RULE: If the method's logic is to update or return an entity's fields (e.g. updateEvent, updateOrder), your function MUST read ALL fields from the nested DTO and return them in the output dict with snake_case keys. Do NOT omit list fields (e.g. checklist, ai_suggestions) or numeric fields (e.g. budget_estimate, guest_count).
+    - PASSTHROUGH RULE: If the method's logic is to create, update, or return an entity's fields (e.g. createEvent, createOrder, updateEvent, updateOrder), your function MUST read ALL fields from the nested DTO and return them in the output dict with snake_case keys. Do NOT omit list fields (e.g. checklist, ai_suggestions) or numeric fields (e.g. budget_estimate, guest_count).
+    - KEY FORMAT RULE (CRITICAL): Every key in your RETURNED dict MUST be snake_case. NEVER include camelCase keys (e.g. guestCount, budgetEstimate, aiSuggestions) alongside their snake_case equivalents. Including both forms causes a key collision error.
+    - INPUT READ RULE (CRITICAL): When reading fields from INPUT collections (e.g. an "events" list, "users" list in the payload), use the EXACT key names as they appear in the test_payload — these are often camelCase from Java (e.g. "userId", "guestCount"). Do NOT apply snake_case when reading from input dicts. Only snake_case the keys in your RETURNED output dict.
+    - EXTERNAL ENCODER RULE (CRITICAL): For external service calls, use these EXACT symbolic patterns — they match what the golden constraints expect:
+      * PasswordEncoder.encode(raw)         → `f"encoded_{{raw}}"`
+      * PasswordEncoder.matches(raw, hash)  → `f"encoded_{{raw}}" == hash`  (boolean check)
+      * JwtService.generateToken(email)     → `f"token_{{email}}"`
+      * Keys.hmacShaKeyFor(bytes) / getSigningKey() → use `hashlib.sha256(secret.encode("utf-8")).hexdigest()` where secret = request.get("secret", ""); return as `{{"result": <hex_digest>}}`
+      Do NOT use secrets.token_hex or uuid for these fields.
     - TDD DEBUGGING RULE: If you are retrying because a previous attempt failed validation, look extremely closely at the `validation_feedback`. The feedback will now include the exact `Input Payload` that caused the failure, the legacy `Expected Trace` (intermediate math steps), and the specific `Differences`. Use this concrete data to trace your code's execution, identify exactly why your logic calculated the wrong value for that payload, and fix the bug in your next version.
     {{framework_specific_rules}}
     {{golden_contract_section}}
@@ -664,6 +681,11 @@ def architecture_node(state: FluxState) -> FluxState:
 
     _api_key = state.get("groq_api_key")
     _provider = state.get("llm_provider")
+    if attempt > 1:
+        import time as _time
+        _backoff = min(2 ** (attempt - 1), 16)
+        print(f"[Architecture] Retry attempt {attempt} — backing off {_backoff}s to avoid rate limit...")
+        _time.sleep(_backoff)
     try:
         chain = prompt | _make_llm(_api_key, state.get("llm_model"), _provider)
         response = chain.invoke(invoke_vars)
@@ -696,6 +718,14 @@ def architecture_node(state: FluxState) -> FluxState:
 
     code_lang = target_lang if target_lang in ("go", "typescript") else "python"
     pure_function_source = extract_code_block(response.content, code_lang) or response.content.strip()
+    # Sanitize smart/curly quotes in generated code — same as logic_json_clean
+    pure_function_source = (
+        pure_function_source
+        .replace("‘", "'").replace("’", "'")
+        .replace("“", '"').replace("”", '"')
+        .replace("′", "'").replace("″", '"')
+        .replace("«", '"').replace("»", '"')
+    )
 
     print(f"[+] Architecture Complete. {target_lang} function generated.")
     return {

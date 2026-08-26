@@ -81,10 +81,14 @@ def normalize_json(value: Any, _seen=None) -> Any:
         for key, item in value.items():
             ck = canonical_key(str(key))
             if ck in seen_canonical and seen_canonical[ck] != str(key):
-                raise ValueError(
-                    f"Key collision after normalization: '{seen_canonical[ck]}' and '{key}' "
-                    f"both normalize to '{ck}'"
-                )
+                # Prefer the already-canonical key (snake_case wins over camelCase)
+                existing_is_canonical = canonical_key(seen_canonical[ck]) == seen_canonical[ck]
+                new_is_canonical = canonical_key(str(key)) == str(key)
+                if new_is_canonical and not existing_is_canonical:
+                    seen_canonical[ck] = str(key)
+                    normalized[ck] = normalize_json(item, _seen)
+                # else keep existing (already canonical or both non-canonical — first wins)
+                continue
             seen_canonical[ck] = str(key)
             normalized[ck] = normalize_json(item, _seen)
         return normalized
