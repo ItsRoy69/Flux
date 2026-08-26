@@ -1022,23 +1022,25 @@ export function CliApp() {
       {/* Settings modal */}
       {settingsOpen && (
         <div
-          className="absolute inset-0 z-50 flex items-center justify-center"
+          className="absolute inset-0 z-50 flex items-center justify-center p-3"
           style={{ background: "rgba(0,0,0,0.75)", backdropFilter: "blur(6px)" }}
           onClick={(e) => { if (e.target === e.currentTarget) setSettingsOpen(false); }}
         >
           <div
-            className="w-[480px] rounded-xl p-6 flex flex-col gap-5"
+            className="w-full max-w-[480px] rounded-xl p-4 flex flex-col gap-3"
             style={{
               background: "#111",
               border: "1px solid rgba(255,255,255,0.1)",
               fontFamily: '"SF Mono", SFMono-Regular, ui-monospace, monospace',
               color: "#fff",
+              maxHeight: "calc(100% - 0px)",
+              overflowY: "auto",
             }}
           >
             <div className="flex items-center justify-between">
               <div>
-                <div className="text-[13px] font-bold" style={{ color: C.cyan }}>LLM Settings</div>
-                <div className="text-[11px] mt-0.5" style={{ color: C.dim }}>
+                <div className="text-[12px] font-bold" style={{ color: C.cyan }}>LLM Settings</div>
+                <div className="text-[10px] mt-0.5" style={{ color: C.dim }}>
                   Stored in browser only. Your key is never sent to our servers.
                 </div>
               </div>
@@ -1050,16 +1052,16 @@ export function CliApp() {
             </div>
 
             {/* Provider */}
-            <div className="flex flex-col gap-1.5">
-              <label className="text-[11px] font-bold tracking-widest" style={{ color: C.dim }}>
+            <div className="flex flex-col gap-1">
+              <label className="text-[10px] font-bold tracking-widest" style={{ color: C.dim }}>
                 PROVIDER
               </label>
-              <div className="flex flex-wrap gap-2">
+              <div className="flex flex-wrap gap-1.5">
                 {(["groq", "anthropic", "openai", "mistral", "deepseek"] as const).map((p) => (
                   <button
                     key={p}
                     onClick={() => { setLlmProvider(p); setLlmModel(""); }}
-                    className="px-3 py-1.5 rounded text-[12px] font-semibold capitalize"
+                    className="px-2.5 py-1 rounded text-[11px] font-semibold capitalize"
                     style={{
                       background: llmProvider === p ? C.cyan : "#1a1a1a",
                       border: `1px solid ${llmProvider === p ? C.cyan : "rgba(255,255,255,0.12)"}`,
@@ -1073,8 +1075,8 @@ export function CliApp() {
             </div>
 
             {/* API Key */}
-            <div className="flex flex-col gap-1.5">
-              <label className="text-[11px] font-bold tracking-widest" style={{ color: C.dim }}>
+            <div className="flex flex-col gap-1">
+              <label className="text-[10px] font-bold tracking-widest" style={{ color: C.dim }}>
                 API KEY
               </label>
               <div className="flex gap-2">
@@ -1083,7 +1085,7 @@ export function CliApp() {
                   value={llmKey}
                   onChange={(e) => setLlmKey(e.target.value)}
                   placeholder={PROVIDER_KEY_HINTS[llmProvider] || "your API key"}
-                  className="flex-1 px-3 py-2 rounded text-[12px] outline-none"
+                  className="flex-1 px-2.5 py-1.5 rounded text-[11px] outline-none"
                   style={{
                     background: "#1a1a1a",
                     border: "1px solid rgba(255,255,255,0.12)",
@@ -1108,8 +1110,8 @@ export function CliApp() {
             </div>
 
             {/* Model */}
-            <div className="flex flex-col gap-1.5">
-              <label className="text-[11px] font-bold tracking-widest" style={{ color: C.dim }}>
+            <div className="flex flex-col gap-1">
+              <label className="text-[10px] font-bold tracking-widest" style={{ color: C.dim }}>
                 MODEL
               </label>
               <input
@@ -1118,7 +1120,7 @@ export function CliApp() {
                 onChange={(e) => setLlmModel(e.target.value)}
                 placeholder={`default (${(PROVIDER_MODELS[llmProvider] || [])[0] || "auto"})`}
                 list="flux-models"
-                className="px-3 py-2 rounded text-[12px] outline-none"
+                className="px-2.5 py-1.5 rounded text-[11px] outline-none"
                 style={{
                   background: "#1a1a1a",
                   border: "1px solid rgba(255,255,255,0.12)",
@@ -1145,16 +1147,16 @@ export function CliApp() {
             </div>
 
             {/* Target Language */}
-            <div className="flex flex-col gap-1.5">
-              <label className="text-[11px] font-bold tracking-widest" style={{ color: C.dim }}>
+            <div className="flex flex-col gap-1">
+              <label className="text-[10px] font-bold tracking-widest" style={{ color: C.dim }}>
                 TARGET LANGUAGE
               </label>
-              <div className="flex gap-2">
+              <div className="flex gap-1.5">
                 {(["python", "go", "typescript"] as const).map((lang) => (
                   <button
                     key={lang}
                     onClick={() => setLlmTargetLang(lang)}
-                    className="flex-1 px-3 py-2 rounded text-[12px] font-semibold"
+                    className="flex-1 px-2.5 py-1.5 rounded text-[11px] font-semibold"
                     style={{
                       background: llmTargetLang === lang ? C.cyan : "#1a1a1a",
                       border: `1px solid ${llmTargetLang === lang ? C.cyan : "rgba(255,255,255,0.12)"}`,
@@ -1173,21 +1175,21 @@ export function CliApp() {
 
             {/* Active indicator */}
             {llmKey.trim() ? (
-              <div className="text-[11px] px-3 py-2 rounded" style={{ background: "#0a1f0a", border: "1px solid #00E676", color: "#00E676" }}>
+              <div className="text-[10px] px-2.5 py-1.5 rounded" style={{ background: "#0a1f0a", border: "1px solid #00E676", color: "#00E676" }}>
                 Key active — migrations will use your <span style={{ textTransform: "capitalize" }}>{llmProvider}</span> account
               </div>
             ) : (
-              <div className="text-[11px] px-3 py-2 rounded" style={{ background: "#1f0a0a", border: "1px solid #f85149", color: "#f85149" }}>
+              <div className="text-[10px] px-2.5 py-1.5 rounded" style={{ background: "#1f0a0a", border: "1px solid #f85149", color: "#f85149" }}>
                 No API key — migrations will fail. Add your key above.
               </div>
             )}
 
             {/* Actions */}
-            <div className="flex gap-3 justify-end pt-1">
+            <div className="flex gap-2 justify-end">
               {(llmKey || llmModel) && (
                 <button
                   onClick={() => { setLlmKey(""); setLlmModel(""); setLlmProvider("groq"); }}
-                  className="px-4 py-2 rounded text-[12px]"
+                  className="px-3 py-1.5 rounded text-[11px]"
                   style={{ background: "transparent", border: "1px solid rgba(255,255,255,0.1)", color: C.dim }}
                 >
                   Clear
@@ -1195,14 +1197,14 @@ export function CliApp() {
               )}
               <button
                 onClick={() => setSettingsOpen(false)}
-                className="px-4 py-2 rounded text-[12px]"
+                className="px-3 py-1.5 rounded text-[11px]"
                 style={{ background: "transparent", border: "1px solid rgba(255,255,255,0.1)", color: C.dim }}
               >
                 Cancel
               </button>
               <button
                 onClick={saveSettings}
-                className="px-4 py-2 rounded text-[12px] font-semibold"
+                className="px-3 py-1.5 rounded text-[11px] font-semibold"
                 style={{ background: C.cyan, color: "#000" }}
               >
                 Save
