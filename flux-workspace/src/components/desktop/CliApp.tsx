@@ -353,8 +353,24 @@ export function CliApp() {
     ]);
   }, [llmKey, llmModel, llmTargetLang, llmProvider]);
 
-  const [ingestedGraph, setIngestedGraph] = useState<{ graphId: string; fileCount: number; methodCount: number } | null>(null);
+  const [ingestedGraph, setIngestedGraph] = useState<{ graphId: string; fileCount: number; methodCount: number } | null>(() => {
+    try {
+      const raw = localStorage.getItem("flux:ingestedGraph");
+      return raw ? JSON.parse(raw) : null;
+    } catch { return null; }
+  });
   const [ingesting, setIngesting] = useState(false);
+
+  // Persist graph across sessions — no re-ingest needed after refresh
+  useEffect(() => {
+    try {
+      if (ingestedGraph) {
+        localStorage.setItem("flux:ingestedGraph", JSON.stringify(ingestedGraph));
+      } else {
+        localStorage.removeItem("flux:ingestedGraph");
+      }
+    } catch { /* storage unavailable */ }
+  }, [ingestedGraph]);
 
   // Refs so status effect always reads latest values without stale closures
   const llmProviderRef = React.useRef(llmProvider);
@@ -367,6 +383,16 @@ export function CliApp() {
   llmModelRef.current = llmModel;
   llmLangRef.current  = llmTargetLang;
   graphRef.current    = ingestedGraph;
+
+  // Validate restored graph still exists on server (server restart may wipe Neo4j)
+  useEffect(() => {
+    if (!ingestedGraph) return;
+    const apiBase = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:8000";
+    fetch(`${apiBase}/api/graph/${ingestedGraph.graphId}/methods`)
+      .then((r) => { if (!r.ok) throw new Error("gone"); return r.json(); })
+      .catch(() => setIngestedGraph(null));
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
