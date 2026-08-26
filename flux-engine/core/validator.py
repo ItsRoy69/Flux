@@ -239,10 +239,11 @@ def validator_node(state: FluxState) -> FluxState:
                     feedback=f"T1 probe raised exception: {exc}\nTraceback:\n{tb}",
                 ))
     else:
+        print("[!] Validator: T1 skipped — formula_ir not available; field completeness not checked.")
         tier_results.append(TierResult(
             tier="T1_formula_completeness",
             passed=True,
-            feedback="T1 skipped: no formula IR available",
+            feedback="T1 skipped: no formula IR available — field completeness unchecked",
         ))
 
     # ------------------------------------------------------------------

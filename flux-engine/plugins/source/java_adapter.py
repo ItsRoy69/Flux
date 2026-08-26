@@ -246,6 +246,7 @@ class JavaSourceAdapter:
 
         nodes, edges = [], []
 
+        driver = None
         try:
             driver = GraphDatabase.driver(uri, auth=(user, password))
             with driver.session() as session:
@@ -287,12 +288,14 @@ class JavaSourceAdapter:
 
                     edges.append({"source": src, "target": tgt, "label": rel, "action": action})
 
-            driver.close()
             print(f"[+] Graph context: {len(nodes)} nodes, {len(edges)} edges for '{target_method}'.")
 
         except Exception as e:
             print(f"[!] Neo4j query failed: {e}")
             raise
+        finally:
+            if driver:
+                driver.close()
 
         return {
             "migration_id": migration_id,

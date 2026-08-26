@@ -118,7 +118,7 @@ def extract_formula_ir_from_logic_json(logic_json_str: str) -> FormulaIR | None:
         return None
 
     terms: list[FormulaTerm] = []
-    if isinstance(raw_terms, list):
+    if isinstance(raw_terms, (list, tuple)):
         for t in raw_terms:
             if isinstance(t, dict) and "name" in t:
                 terms.append(FormulaTerm(

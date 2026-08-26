@@ -14,13 +14,14 @@ import re
 import time
 import tempfile
 import traceback
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse, FileResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 engine_path = os.path.abspath(os.path.join(os.path.dirname(__file__)))
 if engine_path not in sys.path:
@@ -40,6 +41,7 @@ _executor = ThreadPoolExecutor(max_workers=4)
 
 # ── In-memory file registry (migration_id → {function: path, service: path}) ──
 _generated_files: dict[str, dict[str, str]] = {}
+_generated_files_lock = threading.Lock()
 _generated_dir = os.path.join(os.path.dirname(__file__), "generated")
 
 
@@ -60,7 +62,8 @@ def _rebuild_generated_files_index() -> None:
                 elif any(f.name.endswith(s) for s in _svc_suffixes):
                     files["service"] = f.path
             if files:
-                _generated_files[entry.name] = files
+                with _generated_files_lock:
+                    _generated_files[entry.name] = files
     except OSError:
         pass
 
@@ -87,7 +90,8 @@ def _save_generated_files(migration_id: str, state_update: dict, target_method: 
         saved["service"] = path
 
     if saved:
-        _generated_files[migration_id] = saved
+        with _generated_files_lock:
+            _generated_files[migration_id] = saved
 
 
 app = FastAPI(title="Flux Pipeline Server", version="1.0.0")
@@ -101,16 +105,20 @@ app.add_middleware(
 )
 
 
+_MAX_FILE_CONTENT = 500_000   # 500 KB per file
+_MAX_INGEST_FILES = 200       # max files per ingest batch
+
+
 class IngestDirectoryRequest(BaseModel):
-    files: list[dict]           # [{name: str, content: str}]
+    files: list[dict] = Field(..., max_length=_MAX_INGEST_FILES)
     framework: str = "ofbiz"
-    graph_id: str | None = None # caller-supplied ID; generated if omitted
+    graph_id: str | None = Field(None, max_length=64)
 
 
 class MigrateRequest(BaseModel):
-    file_path: str = ""
-    file_content: str | None = None  # raw Java/Groovy source sent directly from browser; takes priority over file_path
-    target_method: str
+    file_path: str = Field("", max_length=1024)
+    file_content: str | None = Field(None, max_length=_MAX_FILE_CONTENT)
+    target_method: str = Field(..., max_length=256)
     baseline_mode: str = "provisional"
     source_lang: str = "java"
     source_framework: str = "ofbiz"
@@ -283,13 +291,22 @@ async def health():
     return {"status": "ok"}
 
 
+def _sanitize_graph_id(graph_id: str) -> str:
+    """Strip any characters that could enable path traversal."""
+    return re.sub(r"[^a-z0-9\-]", "", graph_id.lower())
+
+
 @app.get("/api/graph/{graph_id}/methods")
 async def get_graph_methods(graph_id: str):
     """Return all method names indexed under this graph_id, sorted alphabetically."""
+    graph_id = _sanitize_graph_id(graph_id)
+    if not graph_id:
+        raise HTTPException(status_code=400, detail="Invalid graph_id")
     from neo4j import GraphDatabase as _GDB
     uri      = os.getenv("NEO4J_URI",      "bolt://localhost:7687")
     user     = os.getenv("NEO4J_USERNAME", "neo4j")
     password = os.environ.get("NEO4J_PASSWORD", "")
+    driver = None
     try:
         driver = _GDB.driver(uri, auth=(user, password))
         with driver.session() as session:
@@ -298,10 +315,12 @@ async def get_graph_methods(graph_id: str):
                 mid=graph_id,
             )
             names = [r["name"] for r in result]
-        driver.close()
         return {"graph_id": graph_id, "methods": names, "count": len(names)}
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        if driver:
+            driver.close()
 
 
 @app.get("/api/migrate/bundle")
@@ -318,8 +337,10 @@ async def bundle_migrations(ids: str):
     buf = _io.BytesIO()
     added = 0
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        with _generated_files_lock:
+            snapshot = dict(_generated_files)
         for mid in requested:
-            files = _generated_files.get(mid, {})
+            files = snapshot.get(mid, {})
             for file_type, path in files.items():
                 if path and os.path.exists(path):
                     arcname = f"{mid}/{os.path.basename(path)}"
@@ -341,7 +362,8 @@ async def ingest_directory(request: IngestDirectoryRequest):
     Pre-ingest a directory of Java/Groovy files into Neo4j under a shared graph_id.
     Returns the graph_id for use in subsequent /api/migrate/stream calls.
     """
-    graph_id = request.graph_id or f"graph-{uuid.uuid4().hex[:8]}"
+    raw_gid = request.graph_id or f"graph-{uuid.uuid4().hex[:8]}"
+    graph_id = _sanitize_graph_id(raw_gid) or f"graph-{uuid.uuid4().hex[:8]}"
 
     loop = asyncio.get_running_loop()
 
@@ -361,6 +383,10 @@ async def ingest_directory(request: IngestDirectoryRequest):
             name = file_info.get("name", "file.java")
             content = file_info.get("content", "")
             if not content.strip():
+                files_skipped += 1
+                continue
+            if len(content) > _MAX_FILE_CONTENT:
+                print(f"[!] Skipping {name}: exceeds {_MAX_FILE_CONTENT // 1000}KB limit")
                 files_skipped += 1
                 continue
 
@@ -401,18 +427,21 @@ async def ingest_directory(request: IngestDirectoryRequest):
         user     = os.getenv("NEO4J_USERNAME", "neo4j")
         password = os.environ.get("NEO4J_PASSWORD", "")
         unique_count = len(method_to_file)
+        _neo_driver = None
         try:
-            driver = _GDB.driver(uri, auth=(user, password))
-            with driver.session() as session:
+            _neo_driver = _GDB.driver(uri, auth=(user, password))
+            with _neo_driver.session() as session:
                 rec = session.run(
                     "MATCH (s:Service {migration_id: $mid}) RETURN count(s) AS n",
                     mid=graph_id,
                 ).single()
                 if rec:
                     unique_count = rec["n"]
-            driver.close()
         except Exception:
             pass
+        finally:
+            if _neo_driver:
+                _neo_driver.close()
 
         return files_ok, files_skipped, unique_count
 
@@ -468,8 +497,16 @@ async def migrate_stream(request: MigrateRequest):
                         "timestamp": now,
                     })
                     return
-                with open(index_path) as _f:
-                    _idx = json.load(_f)
+                try:
+                    with open(index_path) as _f:
+                        _idx = json.load(_f)
+                except (json.JSONDecodeError, OSError) as _je:
+                    yield _sse_event("error", {
+                        "migration_id": migration_id,
+                        "error": f"Graph index corrupted for '{request.graph_id}'. Run `ingest` again. ({_je})",
+                        "timestamp": now,
+                    })
+                    return
                 resolved_path = _idx.get("method_to_file", {}).get(request.target_method)
                 if not resolved_path or not os.path.exists(resolved_path):
                     yield _sse_event("error", {
@@ -618,7 +655,15 @@ async def migrate_stream(request: MigrateRequest):
             _arch_retry_count = 0  # tracks retry_count from architecture_agent node
             try:
                 while True:
-                    kind, item = await queue.get()
+                    try:
+                        kind, item = await asyncio.wait_for(queue.get(), timeout=300)
+                    except asyncio.TimeoutError:
+                        yield _sse_event("error", {
+                            "migration_id": migration_id,
+                            "error": "Pipeline timed out after 5 minutes with no progress.",
+                            "timestamp": datetime.now(timezone.utc).isoformat(),
+                        })
+                        return
                     if kind == "done":
                         break
                     if kind == "error":
@@ -737,9 +782,10 @@ async def migrate_stream(request: MigrateRequest):
 @app.get("/api/migrate/{migration_id}/files")
 async def list_generated_files(migration_id: str):
     """Return paths and metadata for files generated in a migration run."""
-    if migration_id not in _generated_files:
+    with _generated_files_lock:
+        files = _generated_files.get(migration_id)
+    if files is None:
         raise HTTPException(status_code=404, detail=f"No generated files for migration '{migration_id}'")
-    files = _generated_files[migration_id]
     return {
         "migration_id": migration_id,
         "files": {k: os.path.basename(v) for k, v in files.items()},
@@ -749,9 +795,11 @@ async def list_generated_files(migration_id: str):
 @app.get("/api/migrate/{migration_id}/code/{file_type}")
 async def download_generated_file(migration_id: str, file_type: str):
     """Download a specific generated file (function | service)."""
-    if migration_id not in _generated_files:
+    with _generated_files_lock:
+        files = _generated_files.get(migration_id)
+    if files is None:
         raise HTTPException(status_code=404, detail=f"No generated files for migration '{migration_id}'")
-    files = _generated_files[migration_id]
+    files = dict(files)
     if file_type not in files:
         raise HTTPException(status_code=404, detail=f"File type '{file_type}' not found. Available: {list(files.keys())}")
     path = files[file_type]
