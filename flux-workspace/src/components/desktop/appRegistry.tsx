@@ -45,9 +45,9 @@ export const appRegistry: FluxApp[] = [
     icon: (
       <IconTerminal2 className="h-full w-full text-zinc-300 hover:text-white transition-colors" />
     ),
-    defaultWidth: 580,
-    defaultHeight: 380,
-    defaultPosition: { x: 60, y: 50 },
+    defaultWidth: 700,
+    defaultHeight: 500,
+    defaultPosition: { x: 48, y: 48 },
     content: <CliApp />,
   },
   {
@@ -56,9 +56,9 @@ export const appRegistry: FluxApp[] = [
     icon: (
       <IconBraces className="h-full w-full text-zinc-300 hover:text-white transition-colors" />
     ),
-    defaultWidth: 620,
-    defaultHeight: 420,
-    defaultPosition: { x: 140, y: 70 },
+    defaultWidth: 720,
+    defaultHeight: 500,
+    defaultPosition: { x: 200, y: 80 },
     content: <AstApp />,
   },
   {
@@ -67,9 +67,9 @@ export const appRegistry: FluxApp[] = [
     icon: (
       <IconTopologyStar3 className="h-full w-full text-zinc-300 hover:text-white transition-colors" />
     ),
-    defaultWidth: 660,
-    defaultHeight: 440,
-    defaultPosition: { x: 220, y: 90 },
+    defaultWidth: 720,
+    defaultHeight: 500,
+    defaultPosition: { x: 360, y: 100 },
     content: <GraphApp />,
   },
   {
@@ -78,9 +78,9 @@ export const appRegistry: FluxApp[] = [
     icon: (
       <IconScaleOutline className="h-full w-full text-zinc-300 hover:text-white transition-colors" />
     ),
-    defaultWidth: 800,
-    defaultHeight: 500,
-    defaultPosition: { x: 300, y: 60 },
+    defaultWidth: 880,
+    defaultHeight: 560,
+    defaultPosition: { x: 180, y: 56 },
     content: <ParityHarness />,
   },
 ];

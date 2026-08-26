@@ -164,9 +164,15 @@ export function DynamicIsland() {
 
 function IdleContent() {
   return (
-    <div className="flex items-center gap-2.5 px-5 py-2">
+    <div className="flex items-center gap-3 px-5 py-2">
+      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#00E5FF" strokeWidth="2.5">
+        <path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5" />
+      </svg>
       <span className="text-[12px] font-bold tracking-widest text-white">
         FLUX
+      </span>
+      <span className="text-[10px] text-zinc-500 tracking-wide">
+        · type <span style={{ color: '#00E5FF' }}>help</span> to start
       </span>
     </div>
   );
@@ -212,12 +218,14 @@ function RunningContent({
         </span>
       </div>
 
-      {/* Progress bar */}
-      <div className="w-full h-[3px] rounded-none bg-[#262626] overflow-hidden">
+      {/* Progress bar — cyan with glow */}
+      <div className="w-full h-[3px] rounded-full bg-[#1a2a2a] overflow-hidden">
         <div
-          className="h-full bg-white"
+          className="h-full rounded-full"
           style={{
             width: `${progress}%`,
+            background: 'linear-gradient(90deg, #00b4cc, #00E5FF)',
+            boxShadow: '0 0 8px rgba(0,229,255,0.6)',
             transition: `width 0.6s ${SPRING}`,
           }}
         />

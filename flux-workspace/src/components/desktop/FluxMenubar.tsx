@@ -47,8 +47,8 @@ export function FluxMenubar({ onZoomIn, onZoomOut, onZoomReset }: FluxMenubarPro
     } catch { setApiKeySet(false); }
 
 
-    const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'https://flux-engine.onrender.com';
-    fetch(`${API_BASE}/health`, { signal: AbortSignal.timeout(5000) })
+    const API_BASE = process.env.NEXT_PUBLIC_API_BASE || 'http://localhost:8000';
+    fetch(`${API_BASE}/api/health`, { signal: AbortSignal.timeout(5000) })
       .then(r => r.ok ? r.json() : null)
       .then(data => setNeo4jStatus(data?.neo4j === 'connected' ? 'ok' : 'error'))
       .catch(() => setNeo4jStatus('error'));

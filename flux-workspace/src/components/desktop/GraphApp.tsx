@@ -214,8 +214,8 @@ export function GraphApp() {
   if (!neo4jContext || graphData.nodes.length === 0) {
     return (
       <div className="flex flex-col items-center justify-center h-full font-mono gap-4" style={{ background: P.bg }}>
-        <div className="w-16 h-16 rounded border flex items-center justify-center" style={{ borderColor: P.border, background: P.panel }}>
-          <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke={P.dim} strokeWidth="1.5">
+        <div className="w-16 h-16 rounded-xl border flex items-center justify-center" style={{ borderColor: P.border, background: P.panel }}>
+          <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke={P.nodePrimary} strokeWidth="1.5" opacity="0.6">
             <circle cx="12" cy="5" r="2" />
             <circle cx="5" cy="19" r="2" />
             <circle cx="19" cy="19" r="2" />
@@ -223,8 +223,13 @@ export function GraphApp() {
             <line x1="12" y1="7" x2="19" y2="17" />
           </svg>
         </div>
-        <div className="text-[12px] font-medium" style={{ color: P.labelText }}>Knowledge Graph</div>
-        <div className="text-[11px]" style={{ color: P.dim }}>Run a migration to visualize dependencies</div>
+        <div className="text-center">
+          <div className="text-[13px] font-semibold mb-1" style={{ color: P.labelText }}>Knowledge Graph</div>
+          <div className="text-[11px]" style={{ color: P.dim }}>Run a migration to visualize the call graph</div>
+          <div className="text-[10px] mt-2 px-3 py-1.5 rounded-md" style={{ background: P.panel, border: `1px solid ${P.border}`, color: P.dim }}>
+            CLI → <span style={{ color: P.nodePrimary }}>ingest</span> → <span style={{ color: P.nodePrimary }}>migrate &lt;method&gt;</span>
+          </div>
+        </div>
       </div>
     );
   }
@@ -274,19 +279,19 @@ export function GraphApp() {
         </div>
       </div>
 
-      {/* Legend */}
+      {/* Legend — bottom left */}
       <div
-        className="absolute bottom-3 left-3 flex flex-col gap-1.5 px-3 py-2 pointer-events-none"
+        className="absolute bottom-3 left-3 flex flex-col gap-1.5 px-3 py-2 rounded-md pointer-events-none"
         style={{ background: P.panel, border: `1px solid ${P.border}` }}
       >
         <LegendDot color={P.nodePrimary} label="Target method" />
         <LegendDot color={P.nodeSecondary} label="Dependency" />
       </div>
 
-      {/* Hover info */}
+      {/* Hover info — bottom right */}
       {hovered && (
         <div
-          className="absolute bottom-3 right-3 px-3 py-2 font-mono text-[11px] pointer-events-none text-right"
+          className="absolute bottom-3 right-3 px-3 py-2 rounded-md font-mono text-[11px] pointer-events-none text-right"
           style={{ background: P.panel, border: `1px solid ${P.border}` }}
         >
           <div style={{ color: P.nodePrimary }} className="font-semibold">{hovered}</div>
@@ -301,9 +306,12 @@ export function GraphApp() {
         </div>
       )}
 
-      {/* Controls hint */}
-      <div className="absolute bottom-3 right-3 text-[9px] font-mono z-10 pointer-events-none" style={{ color: P.dim }}>
-        left drag: rotate · scroll: zoom · right drag: pan
+      {/* Controls hint — bottom center (separate from hover info) */}
+      <div
+        className="absolute bottom-3 left-1/2 -translate-x-1/2 text-[9px] font-mono pointer-events-none px-2.5 py-1 rounded-full"
+        style={{ color: P.dim, background: P.panel, border: `1px solid ${P.border}` }}
+      >
+        drag: rotate · scroll: zoom · right-drag: pan
       </div>
     </div>
   );

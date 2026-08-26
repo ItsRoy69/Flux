@@ -16,9 +16,10 @@ import type {
   WindowDimensions,
 } from "@/components/windows/types";
 import { FluxWindow } from "@/components/windows/FluxWindow";
+import { useMigration } from "@/lib/migration";
 
 // ── Clean Connection Threads ──
-function WindowConnections({ windows }: { windows: WindowInstance[] }) {
+function WindowConnections({ windows, isRunning }: { windows: WindowInstance[]; isRunning: boolean }) {
   const getWin = (id: string) => windows.find((w) => w.id === id);
   const cli   = getWin("cli");
   const ast   = getWin("ast");
@@ -47,7 +48,10 @@ function WindowConnections({ windows }: { windows: WindowInstance[] }) {
   if (ast   && graph)  connections.push({ src: ast,   tgt: graph,  id: "ag" });
   if (graph && parity) connections.push({ src: graph, tgt: parity, id: "gp", targetSide: 'right' });
 
-  const COLOR = "#ffffff"; // Crisp white
+  const COLOR = "#ffffff";
+  const baseOpacity = isRunning ? 0.18 : 0.07;
+  const trailOpacity = isRunning ? 0.75 : 0.25;
+  const animDuration = isRunning ? "0.6s" : "1.8s";
 
   return (
     <>
@@ -78,26 +82,26 @@ function WindowConnections({ windows }: { windows: WindowInstance[] }) {
                 d={path}
                 fill="none"
                 stroke={COLOR}
-                strokeOpacity={0.15}
-                strokeWidth={2.5}
+                strokeOpacity={baseOpacity}
+                strokeWidth={2}
               />
               {/* Animated flowing trail */}
               <path
                 d={path}
                 fill="none"
                 stroke={COLOR}
-                strokeOpacity={0.8}
-                strokeWidth={2.5}
+                strokeOpacity={trailOpacity}
+                strokeWidth={2}
                 strokeDasharray="12 12"
                 markerEnd="url(#clean-arrow)"
                 style={{
-                  animation: `flow-trail 0.6s linear infinite`,
+                  animation: `flow-trail ${animDuration} linear infinite`,
                 }}
               />
               {/* Source port */}
-              <circle cx={sx} cy={sy} r={4} fill={COLOR} />
+              <circle cx={sx} cy={sy} r={3.5} fill={COLOR} fillOpacity={trailOpacity} />
               {/* Target port */}
-              <circle cx={tx} cy={ty} r={4} fill={COLOR} />
+              <circle cx={tx} cy={ty} r={3.5} fill={COLOR} fillOpacity={trailOpacity} />
             </g>
           );
         })}
@@ -352,6 +356,9 @@ export function WindowManager({
     (w) => w.state === "normal" || w.state === "maximized"
   );
 
+  const { state: migrationState } = useMigration();
+  const isRunning = migrationState.status === "running" || migrationState.status === "connecting";
+
   return (
     <WindowManagerContext.Provider value={ctxValue}>
       {/* Infinite canvas — windows are absolutely positioned inside, no clipping */}
@@ -364,7 +371,7 @@ export function WindowManager({
           overflow: 'visible',
         }}
       >
-        <WindowConnections windows={visibleWindows} />
+        <WindowConnections windows={visibleWindows} isRunning={isRunning} />
         {visibleWindows.map((win) => (
           <FluxWindow
             key={win.id}

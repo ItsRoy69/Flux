@@ -358,19 +358,23 @@ export function FluxWindow({
           {/* Right edge */}
           <div
             onPointerDown={onResizeStart("right")}
-            className="absolute top-0 right-0 w-1.5 h-full cursor-ew-resize z-10"
+            className="absolute top-0 right-0 w-2 h-full cursor-ew-resize z-10 group"
             style={{ touchAction: "none" }}
-          />
+          >
+            <div className="absolute right-0 top-0 bottom-0 w-[2px] opacity-0 group-hover:opacity-100 transition-opacity" style={{ background: 'rgba(0,229,255,0.3)' }} />
+          </div>
           {/* Bottom edge */}
           <div
             onPointerDown={onResizeStart("bottom")}
-            className="absolute bottom-0 left-0 h-1.5 w-full cursor-ns-resize z-10"
+            className="absolute bottom-0 left-0 h-2 w-full cursor-ns-resize z-10 group"
             style={{ touchAction: "none" }}
-          />
+          >
+            <div className="absolute bottom-0 left-0 right-0 h-[2px] opacity-0 group-hover:opacity-100 transition-opacity" style={{ background: 'rgba(0,229,255,0.3)' }} />
+          </div>
           {/* Bottom-right corner */}
           <div
             onPointerDown={onResizeStart("bottom-right")}
-            className="absolute bottom-0 right-0 w-4 h-4 cursor-nwse-resize z-20"
+            className="absolute bottom-0 right-0 w-5 h-5 cursor-nwse-resize z-20"
             style={{ touchAction: "none" }}
           />
         </>
