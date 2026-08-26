@@ -1069,7 +1069,7 @@ export function CliApp() {
         <div
           className="absolute inset-0 z-50 flex items-center justify-center p-3"
           style={{ background: "rgba(0,0,0,0.75)", backdropFilter: "blur(6px)" }}
-          onClick={(e) => { if (e.target === e.currentTarget) setSettingsOpen(false); }}
+          onClick={(e) => { e.stopPropagation(); if (e.target === e.currentTarget) setSettingsOpen(false); }}
         >
           <div
             className="w-full max-w-[480px] rounded-xl p-4 flex flex-col gap-3"
