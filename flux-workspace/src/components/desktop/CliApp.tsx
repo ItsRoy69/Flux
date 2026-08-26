@@ -318,12 +318,24 @@ export function CliApp() {
   const [llmTargetLang, setLlmTargetLang] = useState("python");
   const [showKey, setShowKey] = useState(false);
 
+  const _keyForProvider = (p: string) => `flux_api_key_${p}`;
+
   useEffect(() => {
     try {
-      setLlmProvider(localStorage.getItem("flux_llm_provider") || "groq");
-      setLlmKey(localStorage.getItem("flux_groq_api_key") || "");
+      const savedProvider = localStorage.getItem("flux_llm_provider") || "groq";
+      setLlmProvider(savedProvider);
+      setLlmKey(localStorage.getItem(_keyForProvider(savedProvider)) || "");
       setLlmModel(localStorage.getItem("flux_llm_model") || "");
       setLlmTargetLang(localStorage.getItem("flux_target_lang") || "python");
+    } catch {}
+  }, []);
+
+  // When provider changes in settings UI, load that provider's stored key
+  const handleProviderChange = useCallback((p: typeof llmProvider) => {
+    setLlmProvider(p);
+    setLlmModel("");
+    try {
+      setLlmKey(localStorage.getItem(_keyForProvider(p)) || "");
     } catch {}
   }, []);
 
@@ -332,9 +344,9 @@ export function CliApp() {
       const prevProvider = localStorage.getItem("flux_llm_provider") || "groq";
       const providerChanged = prevProvider !== llmProvider;
       localStorage.setItem("flux_llm_provider", llmProvider);
-      if (llmKey.trim()) localStorage.setItem("flux_groq_api_key", llmKey.trim());
-      else localStorage.removeItem("flux_groq_api_key");
-      // Clear stored model when switching providers to avoid cross-provider model mismatch
+      // Store key per-provider so switching providers never overwrites another provider's key
+      if (llmKey.trim()) localStorage.setItem(_keyForProvider(llmProvider), llmKey.trim());
+      else localStorage.removeItem(_keyForProvider(llmProvider));
       if (providerChanged || !llmModel.trim()) localStorage.removeItem("flux_llm_model");
       else localStorage.setItem("flux_llm_model", llmModel.trim());
       localStorage.setItem("flux_target_lang", llmTargetLang);
@@ -475,14 +487,18 @@ export function CliApp() {
         </div>
       ]);
 
-      // Read all files as text
-      const fileData: { name: string; content: string }[] = await Promise.all(
-        files.map((f) => new Promise<{ name: string; content: string }>((resolve) => {
+      // Read all files as text — skip files that fail to load
+      const fileData: { name: string; content: string }[] = (await Promise.all(
+        files.map((f) => new Promise<{ name: string; content: string } | null>((resolve) => {
           const r = new FileReader();
           r.onload = (ev) => resolve({ name: f.name, content: ev.target?.result as string || "" });
+          r.onerror = () => {
+            console.warn(`FileReader error for ${f.name}:`, r.error);
+            resolve(null);
+          };
           r.readAsText(f);
         }))
-      );
+      )).filter((x): x is { name: string; content: string } => x !== null);
 
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), 120_000);
@@ -516,7 +532,7 @@ export function CliApp() {
         clearTimeout(timeoutId);
         const isTimeout = err?.name === "AbortError";
         const msg = isTimeout
-          ? "Ingest timed out — server may be cold-starting. Wait 30s and run `ingest` again."
+          ? "Ingest timed out — server may be cold-starting. Wait 1-2 minutes and run `ingest` again."
           : `Ingest failed: ${err?.message ?? String(err)}`;
         setHistory((h) => [...h,
           <div key={`dir-err-${h.length}`} style={{ color: C.red }}>{msg}</div>
@@ -973,13 +989,15 @@ export function CliApp() {
             </div>
           );
         } else {
-          const ids = completed.slice(0, 20).map((r) => r.id).join(",");
+          const bundled = completed.slice(0, 20);
+          const ids = bundled.map((r) => r.id).join(",");
           const apiBase = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:8000";
           const bundleUrl = `${apiBase}/api/migrate/bundle?ids=${ids}`;
           responseNode = (
             <div key="bundle-ok" className="py-1 pl-2">
               <div style={{ color: C.cyan }} className="mb-1">
-                Bundle ready — {completed.length} migration{completed.length !== 1 ? "s" : ""}:
+                Bundle ready — {bundled.length} migration{bundled.length !== 1 ? "s" : ""}
+                {completed.length > 20 ? ` (first 20 of ${completed.length})` : ""}:
               </div>
               <a
                 href={bundleUrl}
@@ -1060,7 +1078,7 @@ export function CliApp() {
               border: "1px solid rgba(255,255,255,0.1)",
               fontFamily: '"SF Mono", SFMono-Regular, ui-monospace, monospace',
               color: "#fff",
-              maxHeight: "calc(100% - 0px)",
+              maxHeight: "calc(100% - 24px)",
               overflowY: "auto",
             }}
           >
@@ -1087,7 +1105,7 @@ export function CliApp() {
                 {(["groq", "anthropic", "openai", "mistral", "deepseek"] as const).map((p) => (
                   <button
                     key={p}
-                    onClick={() => { setLlmProvider(p); setLlmModel(""); }}
+                    onClick={() => handleProviderChange(p)}
                     className="px-2.5 py-1 rounded text-[11px] font-semibold capitalize"
                     style={{
                       background: llmProvider === p ? C.cyan : "#1a1a1a",
@@ -1215,7 +1233,7 @@ export function CliApp() {
             <div className="flex gap-2 justify-end">
               {(llmKey || llmModel) && (
                 <button
-                  onClick={() => { setLlmKey(""); setLlmModel(""); setLlmProvider("groq"); }}
+                  onClick={() => { setLlmKey(""); setLlmModel(""); handleProviderChange("groq"); }}
                   className="px-3 py-1.5 rounded text-[11px]"
                   style={{ background: "transparent", border: "1px solid rgba(255,255,255,0.1)", color: C.dim }}
                 >

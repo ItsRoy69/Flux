@@ -192,7 +192,7 @@ export function MigrationProvider({ children }: { children: React.ReactNode }) {
             setState((prev) => ({
               ...prev,
               status: "failed",
-              error: `HTTP ${resp.status}: No response body`,
+              error: "Server returned an empty response body. The server may be overloaded — try again.",
             }));
             return;
           }
