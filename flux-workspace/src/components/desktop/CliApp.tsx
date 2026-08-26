@@ -566,6 +566,11 @@ export function CliApp() {
         setHistory((h) => [...h, <div key={`empty-${Date.now()}`} className="flex mt-1"><Prompt /></div>]);
         return;
       }
+      // Clear stale pipeline events before any new command so they don't
+      // stay visible below the new command output (events render after history in the DOM).
+      if (state.status !== "running" && state.status !== "connecting") {
+        clearEvents();
+      }
       setInput("");
       setCmdHistory((h) => [cmd, ...h]);
       setHistoryIdx(-1);
@@ -1030,7 +1035,7 @@ export function CliApp() {
         return next;
       });
     },
-    [input, startMigration, history, uploadedFile, llmKey, llmModel, llmTargetLang, ingestedGraph, migrationLog]
+    [input, startMigration, clearEvents, history, uploadedFile, llmKey, llmModel, llmTargetLang, ingestedGraph, migrationLog, state.status]
   );
 
   return (
