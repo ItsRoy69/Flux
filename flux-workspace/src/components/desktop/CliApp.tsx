@@ -197,7 +197,7 @@ interface MigrationRecord {
 }
 
 export function CliApp() {
-  const { state, startMigration } = useMigration();
+  const { state, startMigration, clearEvents } = useMigration();
   const [input, setInput] = useState("");
   const [uploadedFile, setUploadedFile] = useState<{ name: string; content: string } | null>(null);
   const [history, setHistory] = useState<React.ReactNode[]>([]);
@@ -401,7 +401,7 @@ export function CliApp() {
   }, [state.events, history]);
 
   useEffect(() => {
-    const handler = () => setHistory([]);
+    const handler = () => { setHistory([]); clearEvents(); };
     window.addEventListener("flux:clear-terminal", handler);
     return () => window.removeEventListener("flux:clear-terminal", handler);
   }, []);
@@ -541,6 +541,7 @@ export function CliApp() {
       // ── clear ──
       if (base === "clear" || base === "clr") {
         setHistory([]);
+        clearEvents();
         return;
       }
 

@@ -87,6 +87,7 @@ export interface MigrationOptions {
 interface MigrationContextValue {
   state: MigrationState;
   startMigration: (filePath: string, targetMethod: string, options?: MigrationOptions) => void;
+  clearEvents: () => void;
 }
 
 const MigrationContext = createContext<MigrationContextValue | null>(null);
@@ -347,8 +348,12 @@ export function MigrationProvider({ children }: { children: React.ReactNode }) {
     [addEvent]
   );
 
+  const clearEvents = useCallback(() => {
+    setState((prev) => ({ ...prev, events: [] }));
+  }, []);
+
   return (
-    <MigrationContext.Provider value={{ state, startMigration }}>
+    <MigrationContext.Provider value={{ state, startMigration, clearEvents }}>
       {children}
     </MigrationContext.Provider>
   );
