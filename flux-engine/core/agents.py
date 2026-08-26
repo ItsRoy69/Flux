@@ -216,6 +216,20 @@ def discovery_node(state: FluxState) -> FluxState:
             "Do NOT include input fields (e.g. cardno, pin, action) in formula_terms — "
             "those belong in schema_keys only."
         ),
+        "spring_boot": (
+            "You are analyzing a Spring Boot service. "
+            "Strip @Service, @Autowired, @Value, Lombok (@RequiredArgsConstructor, builders), "
+            "and JPA repository plumbing. There is NO live database during validation. "
+            "Treat injected repositories as in-memory collections already present on the input payload "
+            "(e.g. a 'users' list, an 'events' list). Put those collections in every test_payload. "
+            "CRITICAL — IDs in expected_output MUST be copied from the input payload. Never invent new UUIDs or auto-increment ids. "
+            "If the Java method returns a single String/primitive, expected_output MUST be "
+            '{{"result": <that value>}} — not a renamed key like email or token. '
+            "formula_terms must list ONLY output fields, never request DTO fields. "
+            "Provide at least one SUCCESS test case whose expected_output has no 'error' key. "
+            "For JWT extractEmail, the payload must contain a token whose payload.sub matches expected result. "
+            "For JWT generateToken/login, do not put iat/exp in expected output; wrap the token as {{result: <deterministic token or email>}}."
+        ),
     }
     framework_instruction = _framework_boilerplate.get(
         source_framework,
@@ -494,6 +508,12 @@ def architecture_node(state: FluxState) -> FluxState:
         2. Do NOT include `iat`, `exp`, or `nbf` — omitting time-based claims makes the JWT deterministic and testable.
         3. Use a fixed secret key string (e.g. `"secret"`) so the signature is reproducible across runs.
       Example payload for login(email): `{"sub": request.get("email"), "role": "user"}` (no timestamps).
+    - REPOSITORY I/O RULE (spring_boot): There is no database. Read existing rows from lists on `request`
+      (e.g. `request.get("users", [])`, `request.get("events", [])`). "Save" means return the entity dict.
+      Duplicate-email / not-found / unauthorized Java throws become `return {"error": "<message>", "status": 400}` —
+      do NOT raise Python exceptions (T1/shadow treat exceptions as hard failure).
+    - DETERMINISTIC ID RULE (spring_boot): NEVER call uuid.uuid4() or time-based ids.
+      Use `request.get("id")` / nested DTO id / a hash of identifying fields (email, title+user_id).
         """
 
     # Detect nested DTO key — inject a concrete extraction instruction rather than
@@ -589,7 +609,7 @@ def architecture_node(state: FluxState) -> FluxState:
       CORRECT (list comp):  `sum([x for x in items], Decimal('0'))`
       The square brackets are mandatory when a start value is provided.
     - FORMULA COMPLETENESS RULE: If the business logic contains a formula or multiple output components, use every required component in the final calculation. Do not return one component as the grand total.
-    - RESPONSE CONTRACT RULE: Return ALL output fields described by the business logic schema, using stable snake_case names. Preserve every component even when its value is zero. If a required field like `id` or `token` cannot be derived from the input, generate it deterministically: use `import uuid; str(uuid.uuid4())` for ID fields, or a hash of the inputs for reproducibility.
+    - RESPONSE CONTRACT RULE: Return ALL output fields described by the business logic schema, using stable snake_case names. Preserve every component even when its value is zero. If a required field like `id` or `token` cannot be derived from the input, derive it with a STABLE hash of identifying inputs (e.g. hashlib.sha256). NEVER use uuid.uuid4() or time.time() — those fail shadow validation.
     - PRIMITIVE WRAPPING RULE (CRITICAL): If the original Java method returns a primitive or String (e.g. String, int, boolean, double), your Python function MUST still return a dict. The required dict key name IS the left-hand variable name in the IR Formula (e.g. if the IR says `character = ...`, return `dict(character=value)`). NEVER return a bare string, int, or bool. If the IR has no formula, use the field name from the output schema; as last resort use key "result".
     - SCOPE RULE (CRITICAL): The JSON schema shown below is context for YOU to read — it is NOT a Python variable. NEVER write `logic_json` as a variable name in your function body. The only parameter your function receives is `request` (a dict). Read all input values from `request.get(...)`.
     {_dto_note_py}

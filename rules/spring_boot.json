@@ -20,6 +20,17 @@
                     "saveAll",
                     "delete"
                 ]
+            },
+            {
+                "type": "qualifier_suffix",
+                "suffixes": ["Repository", "Repo", "Dao", "Mapper"],
+                "methods": [
+                    "save",
+                    "saveAll",
+                    "delete",
+                    "deleteById",
+                    "deleteAll"
+                ]
             }
         ]
     },
@@ -28,6 +39,10 @@
             {
                 "type": "annotation",
                 "value": "@Autowired"
+            },
+            {
+                "type": "annotation",
+                "value": "@RequiredArgsConstructor"
             }
         ]
     }

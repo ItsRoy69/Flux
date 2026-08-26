@@ -504,10 +504,18 @@ export function CliApp() {
       const timeoutId = setTimeout(() => controller.abort(), 120_000);
       try {
         const apiBase = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:8000";
+        const joined = fileData.map((f) => f.content).join("\n");
+        const framework = joined.includes("org.apache.ofbiz")
+          ? "ofbiz"
+          : joined.includes("org.springframework")
+            ? "spring_boot"
+            : (joined.includes("javax.swing") || joined.includes("java.awt"))
+              ? "swing_java"
+              : "ofbiz";
         const resp = await fetch(`${apiBase}/api/ingest/directory`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ files: fileData, framework: "ofbiz" }),
+          body: JSON.stringify({ files: fileData, framework }),
           signal: controller.signal,
         });
         clearTimeout(timeoutId);
@@ -517,7 +525,7 @@ export function CliApp() {
         const skipped = result.files_skipped ?? 0;
         setHistory((h) => [...h,
           <div key={`dir-ok-${h.length}`} style={{ color: C.green }}>
-            [✓] Graph built: <span className="font-semibold">{result.files_ingested}</span> file{result.files_ingested !== 1 ? "s" : ""},{" "}
+            [✓] Graph built ({framework}): <span className="font-semibold">{result.files_ingested}</span> file{result.files_ingested !== 1 ? "s" : ""},{" "}
             <span className="font-semibold">{result.methods_indexed}</span> migratable method{result.methods_indexed !== 1 ? "s" : ""} indexed
             {skipped > 0 && (
               <span style={{ color: C.dim }}> ({skipped} file{skipped !== 1 ? "s" : ""} had only void/entry-point methods — skipped)</span>

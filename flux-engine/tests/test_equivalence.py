@@ -99,6 +99,29 @@ def calculate_wrongName(request: dict):
         self.assertFalse(result["validation_passed"])
         self.assertIn("missing required function", result["validation_feedback"])
 
+    def test_t1_probe_exception_fails_validation(self):
+        """Raising in the T1 probe must fail the run, not fall through to a shadow pass."""
+        candidate_source = """
+def calculate_login(request: dict):
+    raise KeyError('email')
+"""
+        result = validator_node({
+            "target_method": "login",
+            "java_code": "",
+            "generated_python": candidate_source,
+            "candidate_source": candidate_source,
+            "test_payload": {},
+            "expected_legacy_output": {"result": "ok"},
+            "formula_ir": {
+                "formula_terms": [{"name": "result", "source_method": "login", "required": True}],
+                "formula": "result",
+            },
+            "logic_json": "",
+            "retry_count": 0,
+        })
+        self.assertFalse(result["validation_passed"])
+        self.assertIn("T1 probe raised exception", result["validation_feedback"])
+
     def test_checked_in_grand_total_service_passes_canonical_case(self):
         # Read the generated function instead of the wrapped service
         service_path = Path(__file__).parents[2] / "modern-invoices" / "getGrandTotal_function.py"

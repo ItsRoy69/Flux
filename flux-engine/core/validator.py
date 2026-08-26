@@ -233,11 +233,24 @@ def validator_node(state: FluxState) -> FluxState:
                     }
             except Exception as exc:
                 tb = traceback.format_exc()
+                feedback = f"T1 probe raised exception: {exc}\nTraceback:\n{tb}"
                 tier_results.append(TierResult(
                     tier="T1_formula_completeness",
                     passed=False,
-                    feedback=f"T1 probe raised exception: {exc}\nTraceback:\n{tb}",
+                    feedback=feedback,
                 ))
+                print(f"\n[-] T1 FAIL: {feedback}")
+                parity = build_parity_report(
+                    state["target_method"],
+                    state.get("baseline_mode", "provisional"),
+                    tier_results,
+                )
+                return {
+                    "validation_passed": False,
+                    "validation_feedback": feedback,
+                    "parity_report": parity.as_dict(),
+                    "validation_results": [],
+                }
     else:
         print("[!] Validator: T1 skipped — formula_ir not available; field completeness not checked.")
         tier_results.append(TierResult(

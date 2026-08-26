@@ -62,6 +62,24 @@ class GraphIngester:
                 name=method_name, mid=migration_id,
             )
 
+_REPO_SUFFIXES = ("repository", "repo", "dao", "mapper")
+
+
+def _is_repo_qualifier(qualifier: str) -> bool:
+    q = (qualifier or "").lower()
+    return any(q.endswith(s) for s in _REPO_SUFFIXES)
+
+
+def _class_field_names(tree) -> set[str]:
+    names: set[str] = set()
+    for _, class_decl in tree.filter(javalang.tree.ClassDeclaration):
+        for field in (class_decl.fields or []):
+            for declarator in (field.declarators or []):
+                if declarator.name:
+                    names.add(declarator.name)
+    return names
+
+
 def load_framework_rules(framework_name):
     # Safely navigate from core/ back out to the rules/ folder
     base_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', 'rules'))
@@ -168,21 +186,21 @@ def process_java_file_to_neo4j(file_path, framework, target_method, migration_id
                                     table_name = lit_val.strip('"')
                                     print(f"    -> [MAPPED WRITE] Table: {table_name}")
                                     ingester.create_interaction(target_method, table_name, "WRITE", migration_id)
+                    elif pattern["type"] == "qualifier_suffix":
+                        suffixes = [s.lower() for s in pattern.get("suffixes", [])]
+                        q = (invoc.qualifier or "").lower()
+                        if invoc.member in pattern.get("methods", []) and any(q.endswith(s) for s in suffixes):
+                            ref = f"{invoc.qualifier}.{invoc.member}"
+                            print(f"    -> [MAPPED WRITE] Repository call: {ref}")
+                            ingester.create_interaction(target_method, ref, "WRITE", migration_id)
 
-    # Detect @Autowired / @Inject service dependencies at class level.
-    # Only add an edge when the field name appears in the target method's invocation qualifiers.
-    for _, class_decl in tree.filter(javalang.tree.ClassDeclaration):
-        for field in (class_decl.fields or []):
-            field_ann_names = [a.name for a in (field.annotations or [])]
-            for pattern in rules.get("services", {}).get("trigger_patterns", []):
-                if pattern["type"] == "annotation":
-                    ann_name = pattern.get("value", "").lstrip("@")
-                    if ann_name and ann_name in field_ann_names:
-                        for declarator in (field.declarators or []):
-                            dep_name = declarator.name
-                            if dep_name in method_body_qualifiers:
-                                print(f"    -> [MAPPED SERVICE] @{ann_name} dependency: {dep_name}")
-                                ingester.create_method_call(target_method, dep_name, migration_id)
+    # Injected collaborators: @Autowired fields AND constructor/Lombok fields
+    # used as invocation qualifiers in the target method body.
+    field_names = _class_field_names(tree)
+    for dep_name in field_names:
+        if dep_name in method_body_qualifiers:
+            print(f"    -> [MAPPED SERVICE] injected dependency: {dep_name}")
+            ingester.create_method_call(target_method, dep_name, migration_id)
 
 
 def ingest_all_methods(file_path: str, framework: str, migration_id: str) -> int:
@@ -216,6 +234,7 @@ def ingest_all_methods(file_path: str, framework: str, migration_id: str) -> int
     call_edges: list = []
     db_edges: list = []
     count = 0
+    field_names = _class_field_names(tree)
 
     for _, node in tree.filter(javalang.tree.MethodDeclaration):
         method_name = node.name
@@ -231,6 +250,8 @@ def ingest_all_methods(file_path: str, framework: str, migration_id: str) -> int
                 called = invoc.member
                 if called not in excluded_methods and called != method_name:
                     call_edges.append((method_name, called))
+            elif invoc.qualifier in field_names:
+                call_edges.append((method_name, invoc.qualifier))
 
             for pattern in rules.get("database", {}).get("read_patterns", []):
                 if pattern["type"] == "method_chain":
@@ -239,6 +260,27 @@ def ingest_all_methods(file_path: str, framework: str, migration_id: str) -> int
                             lit_val = invoc.arguments[0].value
                             if lit_val.startswith('"') and lit_val.endswith('"'):
                                 db_edges.append((method_name, lit_val.strip('"')))
+                elif pattern["type"] == "method_name_regex":
+                    regex = pattern.get("pattern", "")
+                    if regex and re.search(regex, invoc.member or ""):
+                        db_edges.append((method_name, f"{invoc.qualifier or 'unknown'}.{invoc.member}"))
+                elif pattern["type"] == "annotation":
+                    qualifier = invoc.qualifier or ""
+                    if qualifier and _is_repo_qualifier(qualifier):
+                        db_edges.append((method_name, f"{qualifier}.{invoc.member}"))
+
+            for pattern in rules.get("database", {}).get("write_patterns", []):
+                if pattern["type"] == "method_call":
+                    if invoc.qualifier == pattern.get("qualifier") and invoc.member in pattern.get("methods", []):
+                        if invoc.arguments and isinstance(invoc.arguments[0], javalang.tree.Literal):
+                            lit_val = invoc.arguments[0].value
+                            if lit_val.startswith('"') and lit_val.endswith('"'):
+                                db_edges.append((method_name, lit_val.strip('"')))
+                elif pattern["type"] == "qualifier_suffix":
+                    suffixes = [s.lower() for s in pattern.get("suffixes", [])]
+                    q = (invoc.qualifier or "").lower()
+                    if invoc.member in pattern.get("methods", []) and any(q.endswith(s) for s in suffixes):
+                        db_edges.append((method_name, f"{invoc.qualifier}.{invoc.member}"))
 
     if not count:
         return 0
