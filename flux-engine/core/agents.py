@@ -581,14 +581,14 @@ def architecture_node(state: FluxState) -> FluxState:
     raw_logic = state.get("logic_json") or ""
     logic_json_clean = (
         raw_logic
-        .replace(“‘”, “’”).replace(“’”, “’”)   # left/right single curly quotes
-        .replace(““”, ‘”’).replace(“””, ‘”’)   # left/right double curly quotes
-        .replace(“′”, “’”)                          # prime (used as apostrophe)
-        .replace(“″”, ‘”’)                          # double prime
-        .replace(“«”, ‘”’).replace(“»”, ‘”’)   # guillemets « »
-        .replace(“‹”, “’”).replace(“›”, “’”)   # single guillemets ‹ ›
-        .replace(“「”, ‘”’).replace(“」”, ‘”’)   # Japanese quotes 「 」
-        .replace(“‵”, “’”).replace(“‶”, ‘”’)   # reversed prime/double prime
+        .replace("\u2018", "'").replace("\u2019", "'")
+        .replace("\u201c", '"').replace("\u201d", '"')
+        .replace("\u2032", "'")
+        .replace("\u2033", '"')
+        .replace("\u00ab", '"').replace("\u00bb", '"')
+        .replace("\u2039", "'").replace("\u203a", "'")
+        .replace("\u300c", '"').replace("\u300d", '"')
+        .replace("\u2035", "'").replace("\u2036", '"')
     )
 
     invoke_vars: dict = {
